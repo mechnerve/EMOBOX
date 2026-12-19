@@ -1,5 +1,5 @@
 // ============================================================================
-//  EMOBOX firmware  v1.0.0
+//  EMOBOX firmware  v1.1.0
 //  ESP32-C3 Super Mini + 1.28" GC9A01 round display + 4 x MG90S + 18650
 //
 //  Arduino IDE setup (see README):
@@ -13,6 +13,7 @@
 #include <ArduinoJson.h>
 #include <Arduino_GFX_Library.h>
 #include <time.h>
+#include <esp_random.h>
 #include "config.h"
 #include "settings.h"
 #include "power.h"
@@ -22,7 +23,7 @@
 
 // ---------------- hardware objects ------------------------------------------
 Arduino_DataBus* bus = new Arduino_ESP32SPI(PIN_TFT_DC, PIN_TFT_CS, PIN_TFT_SCK, PIN_TFT_MOSI, GFX_NOT_DEFINED);
-Arduino_GFX*     panel = new Arduino_GC9A01(bus, PIN_TFT_RST, 0 /*rotation*/, true /*IPS*/);
+Arduino_GFX*     panel = new Arduino_GC9A01(bus, PIN_TFT_RST, DISPLAY_ROTATION, true /*IPS*/);
 Arduino_Canvas*  canvas = new Arduino_Canvas(SCREEN_W, SCREEN_H, panel);
 
 Settings      S;
@@ -37,7 +38,7 @@ enum Mode : uint8_t { MODE_PET, MODE_CLOCK, MODE_SLEEP, MODE_DANCE, MODE_PLAY };
 static const char* const MODE_NAMES[] = {"pet", "clock", "sleep", "dance", "play"};
 Mode mode = MODE_PET, modeBeforeSleep = MODE_PET;
 
-uint32_t lastActivity = 0, lastFrame = 0, lastStateSent = 0, nextAutoMove = 0;
+uint32_t lastActivity = 0, lastFrame = 0, lastStateSent = 0, nextAutoMove = 0, lastGame = 0, lastTick = 0;
 // forward declarations (Arduino IDE would add most of these, but default arguments need them)
 void setMode(Mode m);
 void sendState();
@@ -63,7 +64,11 @@ uint32_t millisAtSync = 0;
 // ---------------- helpers ---------------------------------------------------
 void touch() {                       // any activity resets the sleep timer
   lastActivity = millis();
-  if (mode == MODE_SLEEP) setMode(modeBeforeSleep == MODE_SLEEP ? MODE_PET : modeBeforeSleep);
+  if (mode == MODE_SLEEP) {
+    // wake up into the mode it was in (games and dances don't resume)
+    Mode back = (modeBeforeSleep == MODE_CLOCK) ? MODE_CLOCK : MODE_PET;
+    setMode(back);
+  }
 }
 
 void applyLook() {
@@ -78,7 +83,7 @@ void setMode(Mode m) {
   mode = m;
   if (m == MODE_DANCE) { eyes.setMood(M_EXCITED); motion.dance(S.walkSpeed); }
   if (m == MODE_PET)   { eyes.setMood(M_NEUTRAL); scheduleAutoMove(); }
-  if (m == MODE_PLAY)  { eyes.setMood(M_HAPPY, 1500); }
+  if (m == MODE_PLAY)  { eyes.setMood(M_HAPPY, 1500); lastGame = millis(); }
   sendState();
 }
 
@@ -92,7 +97,7 @@ void sendState() {
   if (!ble.connected()) return;
   JsonDocument d;
   d["t"] = "state";
-  d["bat"] = power.present() ? power.percent() : -1;
+  d["bat"] = power.percent();                 // -1 = no battery reading
   d["mv"] = power.millivolts();
   d["mode"] = MODE_NAMES[mode];
   d["mood"] = MOOD_NAMES[eyes.mood()];
@@ -141,8 +146,9 @@ void sendEvent(const char* name, const char* a, const char* av, const char* b, c
 // Every command is one JSON object with "c" = command name. See README for the list.
 void handleCommand(const char* msg) {
   JsonDocument d;
-  if (deserializeJson(d, msg)) { Serial.printf("bad json: %s\n", msg); return; }
+  if (deserializeJson(d, msg)) { Serial.printf("[cmd] bad json: %s\n", msg); return; }
   const char* c = d["c"] | "";
+  Serial.printf("[cmd] %s\n", msg);
   touch();
   bool saveCfg = false;
 
@@ -208,6 +214,7 @@ void handleCommand(const char* msg) {
     strlcpy(rpsBot, picks[b], sizeof(rpsBot));
     strlcpy(rpsRes, res, sizeof(rpsRes));
     rpsUntil = millis() + 3500;
+    lastGame = millis();
     eyes.setMood(!strcmp(res, "lose") ? M_HAPPY : !strcmp(res, "win") ? M_SAD : M_SURPRISED, 3500);
     if (mode != MODE_PLAY) setMode(MODE_PLAY);
     sendEvent("rps", "bot", rpsBot, "res", rpsRes);
@@ -238,13 +245,14 @@ void handleCommand(const char* msg) {
 }
 
 // ---------------- behaviour while idle (pet mode) ---------------------------
-void petBehaviour() {
+void petBehaviour() {               // called once per second
   uint32_t now = millis();
-  if (S.idleAnim && random(1000) == 0 && eyes.mood() == M_NEUTRAL) {
+  if (S.idleAnim && random(25) == 0 && eyes.mood() == M_NEUTRAL) {   // a little mood about every 25 s
     static const Mood m[] = {M_HAPPY, M_SURPRISED, M_LOVE, M_HAPPY};
     eyes.setMood(m[random(4)], 1800);
   }
-  if (S.autoMove && !motion.busy() && now > nextAutoMove && power.percent() > 20) {
+  bool batteryOk = !power.present() || power.percent() > 20;
+  if (S.autoMove && !motion.busy() && now > nextAutoMove && batteryOk) {
     static const Gait g[] = {G_SWING, G_TIPTOE, G_SHAKE};
     motion.start(g[random(3)], 2, 2);
     scheduleAutoMove();
@@ -257,10 +265,23 @@ void checkSleepAndBattery() {
       now - lastActivity > S.sleepMin * 60000UL) {
     setMode(MODE_SLEEP);
   }
+  // Battery nearly empty: go to sleep ONCE. If you wake it from the app it stays
+  // awake (normal sleep timer still applies) until the battery is charged again.
+  static bool emptyHandled = false;
   if (power.present()) {
     int p = power.percent();
-    if (p <= BATT_EMPTY_PCT && mode != MODE_SLEEP) { sendEvent("battery", "level", "empty"); setMode(MODE_SLEEP); }
-    else if (p <= BATT_LOW_PCT && mode == MODE_PET && eyes.mood() == M_NEUTRAL) eyes.setMood(M_SLEEPY);
+    if (p <= BATT_EMPTY_PCT) {
+      if (!emptyHandled && mode != MODE_SLEEP && now - lastActivity > 30000) {
+        emptyHandled = true;
+        Serial.printf("[power] battery empty (%d mV) - sleeping\n", power.millivolts());
+        sendEvent("battery", "level", "empty");
+        setMode(MODE_SLEEP);
+      }
+    } else if (p > BATT_EMPTY_PCT + 5) {
+      emptyHandled = false;                       // charged again
+    }
+    if (p <= BATT_LOW_PCT && mode == MODE_PET && eyes.mood() == M_NEUTRAL && random(20) == 0)
+      eyes.setMood(M_SLEEPY, 4000);               // yawns now and then when low
   }
 }
 
@@ -290,7 +311,7 @@ void updateLed() {
   uint32_t now = millis();
   bool on = ble.connected() ? true : ((now / 500) % 4 == 0);   // solid = connected, blink = waiting
   if (mode == MODE_SLEEP) on = (now / 1000) % 6 == 0;
-  digitalWrite(PIN_LED, on);
+  digitalWrite(PIN_LED, LED_ACTIVE_LOW ? !on : on);
 }
 
 // ---------------- setup / loop ----------------------------------------------
@@ -299,34 +320,54 @@ void setup() {
   pinMode(PIN_LED, OUTPUT);
   randomSeed(esp_random());
 
+  delay(800);                                   // time for Serial Monitor to attach
+  Serial.printf("\nEMOBOX %s starting\n", FW_VERSION);
   store.load(S);
   power.begin();
 
-  if (!canvas->begin(40000000)) Serial.println("display init failed");
+  // Bluetooth first: it needs a big block of memory, the screen buffer comes after
+  if (!ble.begin(S.name)) Serial.println("!! Bluetooth did not start - the phone will not find the robot");
+
+  Serial.printf("[screen] starting (free memory %u bytes)\n", (unsigned)ESP.getFreeHeap());
+  if (!canvas->begin(TFT_SPI_HZ)) {
+    // stop here instead of crashing: either the display or the screen memory failed
+    Serial.println("display init failed - check wiring, or not enough memory");
+    while (true) { digitalWrite(PIN_LED, !digitalRead(PIN_LED)); delay(100); }
+  }
   canvas->fillScreen(0x0000);
   eyes.begin(canvas);
   applyLook();
   eyes.setMood(M_HAPPY, 2000);
 
   motion.begin(S.trim);
-  ble.begin(S.name);
 
   lastActivity = millis();
   scheduleAutoMove();
-  Serial.printf("EMOBOX %s ready as \"%s\"\n", FW_VERSION, S.name);
+  Serial.printf("[power] battery %s\n", power.present() ? "found" : "not found (USB power or divider not fitted)");
+  Serial.printf("EMOBOX ready as \"%s\" (free memory %u bytes)\n", S.name, (unsigned)ESP.getFreeHeap());
 }
 
 void loop() {
   char msg[Link::MAX_MSG];
   while (ble.poll(msg)) handleCommand(msg);
 
-  if (ble.takeJustConnected()) { eyes.setMood(M_HAPPY, 1500); delay(300); sendConfig(); sendState(); }
+  if (ble.takeJustConnected()) {
+    Serial.printf("[BLE] phone connected (%u link%s)\n", ble.links(), ble.links() == 1 ? "" : "s");
+    eyes.setMood(M_HAPPY, 1500);
+    sendConfig(); sendState();
+  }
+  if (ble.takeJustDisconnected()) Serial.printf("[BLE] phone disconnected (%u left)\n", ble.links());
 
   motion.update();
   if (mode == MODE_DANCE && !motion.busy()) setMode(MODE_PET);
   power.update(motion.busy());
-  if (mode == MODE_PET) petBehaviour();
-  checkSleepAndBattery();
+  uint32_t t = millis();
+  if (t - lastTick >= 1000) {                 // once-per-second jobs
+    lastTick = t;
+    if (mode == MODE_PET) petBehaviour();
+    if (mode == MODE_PLAY && t - lastGame > 60000) setMode(MODE_PET);   // game over after 1 min
+    checkSleepAndBattery();
+  }
   updateLed();
 
   uint32_t now = millis();

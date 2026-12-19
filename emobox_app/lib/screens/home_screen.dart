@@ -42,7 +42,26 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
           ),
-          body: SafeArea(child: tabs[tab]),
+          body: SafeArea(
+            child: Column(children: [
+              if (!link.lastSendOk)
+                Material(
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  child: ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.error_outline),
+                    title: const Text('The robot did not receive the last command.'),
+                    subtitle: const Text('Move closer, or tap here to reconnect.'),
+                    onTap: () async {
+                      final d = link.device;
+                      await link.disconnect();
+                      if (d != null) await link.connect(d);
+                    },
+                  ),
+                ),
+              Expanded(child: tabs[tab]),
+            ]),
+          ),
           bottomNavigationBar: NavigationBar(
             selectedIndex: tab,
             onDestinationSelected: (i) => setState(() => tab = i),

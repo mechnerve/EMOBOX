@@ -19,13 +19,13 @@ emobox_code/
 | Display SDA | GPIO 6 |
 | Display DC | GPIO 5 |
 | Display CS | GPIO 7 |
-| Display RST | **3V3** (not a GPIO) |
+| Display RST | **GPIO 0** |
 | Servo left hip (signal) | GPIO 1 |
 | Servo right hip | GPIO 10 |
 | Servo left ankle | GPIO 20 |
 | Servo right ankle | GPIO 21 |
 | Battery + → 100 kΩ → **GPIO 3** → 100 kΩ → GND | battery level |
-| GPIO 0 → 220 Ω → LED + , LED − → GND | status LED |
+| (status LED) | built-in blue LED on the board (GPIO 8), no wiring needed |
 
 - Servo red wires go to the **5 V boost output** (MT3608), not to the ESP32. Servo brown wires go to GND.
 - All grounds are joined: ESP32, boost module, servos, display and the divider.
@@ -67,7 +67,7 @@ emobox_code/
 | A leg turns the wrong way when walking | In `config.h`, change that servo's `1` to `-1` in `SERVO_DIR`. The order is hip L, hip R, ankle L, ankle R. |
 | A leg is not straight when standing | App → Settings → Servo calibration, then Save. |
 | Right ankle jerks once at power-on | Normal (GPIO 21 is the boot log pin). Harmless. |
-| Display stays black | Check SCL/SDA. Check that RST is on 3V3. |
+| Display shows coloured noise or stays black | RST must go to GPIO 0. Upload `EMOBOX_DisplayTest` first to check wiring. |
 
 ---
 
@@ -185,3 +185,12 @@ Every message is one JSON object, up to about 240 bytes.
   - The firmware was syntax-checked against the real ArduinoJson library and the real NimBLE API.
   - The app was checked by hand against the library sources.
   - If anything fails to build, send me the error text and I'll fix it.
+
+---
+
+## Firmware 1.1.0 – what changed
+- **Fixed the robot looking frozen and ignoring the app.** With no battery reading on GPIO 3 (USB power, or the divider not soldered), the robot thought its battery was empty. It put itself to sleep right after every command. Now a battery only counts when the readings are steady and in the normal Li-ion range. An empty battery puts the robot to sleep only once; if you wake it from the app, it stays awake.
+- No battery fitted → the app shows no battery level. Set `BATTERY_SENSE 0` in config.h to switch battery reading off completely.
+- Livelier eyes: gentle breathing, small eye movements, occasional double blinks.
+- After rock-paper-scissors, the robot goes back to pet mode after 1 minute without a game.
+- Bluetooth starts before the screen (more memory free for Bluetooth). Serial Monitor shows every command received and every connect/disconnect.

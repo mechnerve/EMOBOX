@@ -89,6 +89,11 @@ class BotLink extends ChangeNotifier {
       final cmd = svc.characteristics.firstWhere((c) => c.uuid == cmdUuid);
       final st = svc.characteristics.firstWhere((c) => c.uuid == stateUuid);
 
+      if (Platform.isAndroid && d.mtuNow < 100) {
+        try {
+          await d.requestMtu(247);
+        } catch (_) {/* long writes still work */}
+      }
       final valSub = st.onValueReceived.listen(_onData);
       d.cancelWhenDisconnected(valSub);
       await st.setNotifyValue(true);
@@ -136,22 +141,33 @@ class BotLink extends ChangeNotifier {
 
   // ------------------------------------------------------------------ sending
   /// Biggest JSON message the robot can take in one go.
-  int get maxPayload {
-    final mtu = device?.mtuNow ?? 23;
-    return (mtu - 3).clamp(20, 240);
-  }
+  int get maxPayload => 240;   // long writes handle anything up to 512 bytes
+
+  /// false if the last command could not be delivered to the robot
+  bool lastSendOk = true;
 
   Future<void> send(Map<String, dynamic> msg) {
     final c = _cmd;
     if (c == null) return Future.value();
     final bytes = utf8.encode(jsonEncode(msg));
-    if (bytes.length > maxPayload) {
-      debugPrint('EMOBOX: message too long (${bytes.length} > $maxPayload), not sent');
+    if (bytes.length > 500) {
+      debugPrint('EMOBOX: message too long (${bytes.length}), not sent');
       return Future.value();
     }
+    // If the packet size is still small (the link may have been opened by the
+    // background notification service), send it as a "long write": the robot
+    // accepts up to 512 bytes that way. Never silently drop a command.
+    final long = bytes.length > (device?.mtuNow ?? 23) - 3;
     // one write at a time, in order
-    _writeChain = _writeChain.then((_) => c.write(bytes)).catchError((Object e) {
+    _writeChain = _writeChain
+        .then((_) => c.write(bytes, allowLongWrite: long))
+        .timeout(const Duration(seconds: 6))
+        .then((_) {
+      lastSendOk = true;
+    }).catchError((Object e) {
+      lastSendOk = false;
       debugPrint('EMOBOX write failed: $e');
+      notifyListeners();
     });
     return _writeChain;
   }

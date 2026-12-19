@@ -11,9 +11,13 @@ class Link : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks 
  public:
   static const int MAX_MSG = 256;
 
-  void begin(const char* deviceName) {
+  // Returns false if Bluetooth could not start (details go to Serial Monitor).
+  bool begin(const char* deviceName) {
+    const char* name = (deviceName && deviceName[0]) ? deviceName : "EMOBOX";
     queue_ = xQueueCreate(8, MAX_MSG);
-    NimBLEDevice::init(deviceName);
+    Serial.printf("[BLE] starting as \"%s\" (free memory %u bytes)\n", name, (unsigned)ESP.getFreeHeap());
+    if (!NimBLEDevice::init(name)) { Serial.println("[BLE] init FAILED"); return false; }
+    NimBLEDevice::setPower(9);                      // +9 dBm, strongest
     NimBLEDevice::setMTU(247);
     server_ = NimBLEDevice::createServer();
     server_->setCallbacks(this, false);   // false: don't delete us
@@ -26,11 +30,14 @@ class Link : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks 
     state_->setValue("{}");
     svc->start();
 
+    // advertising packet: the app's service ID; scan reply: the robot's name
     NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
-    adv->setName(deviceName);
+    adv->enableScanResponse(true);                  // must come before setName
     adv->addServiceUUID(BLE_SERVICE_UUID);
-    adv->enableScanResponse(true);
-    adv->start();
+    adv->setName(name);
+    if (!adv->start()) { Serial.println("[BLE] advertising FAILED"); return false; }
+    Serial.printf("[BLE] advertising OK, address %s\n", NimBLEDevice::getAddress().toString().c_str());
+    return true;
   }
 
   // The phone can hold two links at once: the app screen and the background
@@ -57,6 +64,7 @@ class Link : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks 
   }
   void onDisconnect(NimBLEServer* s, NimBLEConnInfo&, int) override {
     conns_ = s->getConnectedCount();   // NimBLE already removed the closed link
+    justDisconnected_ = true;
   }
 
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
@@ -69,6 +77,8 @@ class Link : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks 
   }
 
   bool takeJustConnected() { bool j = justConnected_; justConnected_ = false; return j; }
+  bool takeJustDisconnected() { bool j = justDisconnected_; justDisconnected_ = false; return j; }
+  unsigned links() const { return conns_; }
 
  private:
   NimBLEServer*         server_ = nullptr;
@@ -77,5 +87,5 @@ class Link : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks 
   QueueHandle_t         queue_ = nullptr;
   static const uint8_t  MAX_LINKS = 3;
   volatile uint8_t      conns_ = 0;
-  volatile bool         justConnected_ = false;
+  volatile bool         justConnected_ = false, justDisconnected_ = false;
 };

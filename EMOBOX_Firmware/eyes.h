@@ -41,14 +41,21 @@ class Eyes {
     uint32_t now = millis();
     if (moodUntil_ && now > moodUntil_) { mood_ = M_NEUTRAL; moodUntil_ = 0; }
 
-    // automatic blinking and looking around
-    if (now > nextBlink_) { blinkStart_ = now; nextBlink_ = now + random(2200, 6000); }
+    // automatic blinking (sometimes a double blink) and looking around
+    if (now > nextBlink_) {
+      blinkStart_ = now;
+      nextBlink_ = (random(5) == 0) ? now + 260 : now + random(2200, 6000);
+    }
     if (idle_ && now > nextLook_) {
       tx_ = random(-100, 101) / 100.0f; ty_ = random(-60, 61) / 100.0f;
       if (random(3) == 0) { tx_ = 0; ty_ = 0; }
       nextLook_ = now + random(1200, 4000);
     }
-    gx_ += (tx_ - gx_) * 0.18f;  gy_ += (ty_ - gy_) * 0.18f;
+    gx_ += (tx_ - gx_) * 0.22f;  gy_ += (ty_ - gy_) * 0.22f;
+    // tiny random flicks so the eyes never look frozen
+    float jx = idle_ ? sinf(now / 730.0f) * 0.09f : 0, jy = idle_ ? sinf(now / 1130.0f) * 0.08f : 0;
+    // slow "breathing" of the eye height (about 4 s per breath)
+    float breath = 1.0f + sinf(now / 640.0f) * 0.06f;
 
     float blinkK = 1.0f;                       // 1 open .. 0 closed
     uint32_t bt = now - blinkStart_;
@@ -58,9 +65,9 @@ class Eyes {
 
     c_->fillScreen(0x0000);
     float s = size_ / 100.0f;
-    int w = int(58 * s), h = int(72 * s), r = int(20 * s);
+    int w = int(58 * s), h = int(72 * s * breath), r = int(20 * s);
     int gap = int(22 * s);
-    int ox = int(gx_ * 22), oy = int(gy_ * 16);
+    int ox = int((gx_ + jx) * 22), oy = int((gy_ + jy) * 16);
     int bounce = (mood_ == M_EXCITED) ? int(sinf(now / 90.0f) * 6) : 0;
     if (mood_ == M_SURPRISED) { w = int(w * 1.15f); h = int(h * 1.15f); r = w / 2; }
     if (mood_ == M_SLEEPY) blinkK = min(blinkK, 0.45f);
