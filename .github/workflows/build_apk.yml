@@ -1,0 +1,43 @@
+# Builds the EMOBOX Android app (.apk) on GitHub's computers - no Android Studio needed.
+# Upload this whole folder to a GitHub repository, open the "Actions" tab,
+# pick "Build EMOBOX APK" and press "Run workflow". The APK appears under "Artifacts".
+name: Build EMOBOX APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['emobox_app/**', '.github/workflows/build_apk.yml']
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Create Flutter project and copy EMOBOX files in
+        run: |
+          flutter create --org com.emobox --project-name emobox_app --platforms android,ios build_app
+          rm -rf build_app/lib build_app/test
+          cp -r emobox_app/lib emobox_app/pubspec.yaml build_app/
+          cp -r emobox_app/android/. build_app/android/
+
+      - name: Build APK
+        working-directory: build_app
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EMOBOX-app
+          path: build_app/build/app/outputs/flutter-apk/app-release.apk

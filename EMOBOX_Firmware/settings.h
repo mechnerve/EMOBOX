@@ -1,0 +1,66 @@
+// ============================================================================
+//  EMOBOX - settings saved in flash (survive power off)
+// ============================================================================
+#pragma once
+#include <Arduino.h>
+#include <Preferences.h>
+
+struct Settings {
+  char     name[21]  = "EMOBOX";
+  uint32_t eyeColor  = 0x33E0FF;   // RGB
+  uint8_t  eyeSize   = 100;        // 60..130 %
+  uint8_t  bright    = 85;         // 10..100 %
+  uint8_t  sleepMin  = 10;         // minutes without activity before sleep, 0 = never
+  bool     idleAnim  = true;       // look around, blink, little moods on its own
+  bool     autoMove  = false;      // small wiggles on its own while in pet mode
+  bool     notifOn   = true;       // show phone notifications
+  uint8_t  notifSec  = 8;          // how long a notification stays on screen
+  uint8_t  walkSpeed = 2;          // 1 slow, 2 normal, 3 fast
+  int16_t  tzMin     = 330;        // time-zone offset from UTC in minutes (India = 330)
+  int8_t   trim[4]   = {0, 0, 0, 0};  // servo trims, degrees (-30..30)
+};
+
+class SettingsStore {
+ public:
+  void load(Settings& s) {
+    Preferences p;
+    if (!p.begin("emobox", true)) return;          // first boot: keep defaults
+    String n = p.getString("name", s.name);
+    strlcpy(s.name, n.c_str(), sizeof(s.name));
+    s.eyeColor  = p.getUInt("col", s.eyeColor);
+    s.eyeSize   = p.getUChar("size", s.eyeSize);
+    s.bright    = p.getUChar("bright", s.bright);
+    s.sleepMin  = p.getUChar("sleep", s.sleepMin);
+    s.idleAnim  = p.getBool("idle", s.idleAnim);
+    s.autoMove  = p.getBool("auto", s.autoMove);
+    s.notifOn   = p.getBool("notif", s.notifOn);
+    s.notifSec  = p.getUChar("nsec", s.notifSec);
+    s.walkSpeed = p.getUChar("speed", s.walkSpeed);
+    s.tzMin     = p.getShort("tz", s.tzMin);
+    if (p.getBytesLength("trim") == sizeof(s.trim)) p.getBytes("trim", s.trim, sizeof(s.trim));
+    p.end();
+  }
+
+  void save(const Settings& s) {
+    Preferences p;
+    if (!p.begin("emobox", false)) return;
+    p.putString("name", s.name);
+    p.putUInt("col", s.eyeColor);
+    p.putUChar("size", s.eyeSize);
+    p.putUChar("bright", s.bright);
+    p.putUChar("sleep", s.sleepMin);
+    p.putBool("idle", s.idleAnim);
+    p.putBool("auto", s.autoMove);
+    p.putBool("notif", s.notifOn);
+    p.putUChar("nsec", s.notifSec);
+    p.putUChar("speed", s.walkSpeed);
+    p.putShort("tz", s.tzMin);
+    p.putBytes("trim", s.trim, sizeof(s.trim));
+    p.end();
+  }
+
+  void factoryReset() {
+    Preferences p;
+    if (p.begin("emobox", false)) { p.clear(); p.end(); }
+  }
+};

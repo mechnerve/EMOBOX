@@ -1,0 +1,81 @@
+// ============================================================================
+//  EMOBOX - Bluetooth Low Energy link to the phone app (NimBLE-Arduino 2.x)
+//  Phone writes JSON commands to CMD; robot sends JSON to the phone on STATE.
+// ============================================================================
+#pragma once
+#include <Arduino.h>
+#include <NimBLEDevice.h>
+#include "config.h"
+
+class Link : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks {
+ public:
+  static const int MAX_MSG = 256;
+
+  void begin(const char* deviceName) {
+    queue_ = xQueueCreate(8, MAX_MSG);
+    NimBLEDevice::init(deviceName);
+    NimBLEDevice::setMTU(247);
+    server_ = NimBLEDevice::createServer();
+    server_->setCallbacks(this, false);   // false: don't delete us
+    server_->advertiseOnDisconnect(true);
+
+    NimBLEService* svc = server_->createService(BLE_SERVICE_UUID);
+    cmd_ = svc->createCharacteristic(BLE_CMD_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+    cmd_->setCallbacks(this);
+    state_ = svc->createCharacteristic(BLE_STATE_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+    state_->setValue("{}");
+    svc->start();
+
+    NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+    adv->setName(deviceName);
+    adv->addServiceUUID(BLE_SERVICE_UUID);
+    adv->enableScanResponse(true);
+    adv->start();
+  }
+
+  // The phone can hold two links at once: the app screen and the background
+  // notification service (Android usually shares one radio link for both).
+  bool connected() const { return conns_ > 0; }
+
+  // Next command from the phone (called from loop). Returns false if none.
+  bool poll(char* out) { return queue_ && xQueueReceive(queue_, out, 0) == pdTRUE; }
+
+  void send(const char* json) {
+    if (conns_ == 0) return;
+    state_->setValue((const uint8_t*)json, strlen(json));
+    state_->notify();
+  }
+
+  // --- NimBLE callbacks (run in the Bluetooth task: keep them short) ---------
+  void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
+    conns_ = s->getConnectedCount();
+    justConnected_ = true;
+    s->updateConnParams(info.getConnHandle(), 12, 24, 0, 400);   // 15-30 ms interval
+    // keep advertising so a second client (e.g. the app after the background
+    // service connected) can still find the robot
+    if (conns_ < MAX_LINKS) NimBLEDevice::startAdvertising();
+  }
+  void onDisconnect(NimBLEServer* s, NimBLEConnInfo&, int) override {
+    conns_ = s->getConnectedCount();   // NimBLE already removed the closed link
+  }
+
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
+    NimBLEAttValue v = c->getValue();
+    char buf[MAX_MSG];
+    size_t n = min((size_t)v.length(), (size_t)MAX_MSG - 1);
+    memcpy(buf, v.data(), n);
+    buf[n] = 0;
+    xQueueSend(queue_, buf, 0);                 // dropped if the queue is full
+  }
+
+  bool takeJustConnected() { bool j = justConnected_; justConnected_ = false; return j; }
+
+ private:
+  NimBLEServer*         server_ = nullptr;
+  NimBLECharacteristic* cmd_ = nullptr;
+  NimBLECharacteristic* state_ = nullptr;
+  QueueHandle_t         queue_ = nullptr;
+  static const uint8_t  MAX_LINKS = 3;
+  volatile uint8_t      conns_ = 0;
+  volatile bool         justConnected_ = false;
+};
