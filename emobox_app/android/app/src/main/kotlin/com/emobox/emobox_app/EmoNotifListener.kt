@@ -67,11 +67,11 @@ class EmoNotifListener : NotificationListenerService() {
             label = try {
                 packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
             } catch (e: Exception) { pkg }
-            icon = label.take(1).uppercase()
+            icon = label.take(1).map { Character.toUpperCase(it) }.joinToString("")
         }
 
         RobotLink.start(this)                                  // no-op if already linked
-        RobotLink.send(buildMessage(label, title, text, icon, RobotLink.maxPayload))
+        RobotLink.send(buildMessage(label, title, text, icon, 240))
         NotifBridge.emit(mapOf("sent" to "$label: ${ascii(title)}"))
     }
 

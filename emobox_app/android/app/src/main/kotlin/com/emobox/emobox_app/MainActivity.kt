@@ -46,6 +46,17 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "linkReady" -> result.success(RobotLink.ready)
+                "linkStatus" -> {
+                    RobotLink.start(this)
+                    result.success(RobotLink.status)
+                }
+                // test the background path itself (the same way real notifications go)
+                "testNative" -> {
+                    RobotLink.start(this)
+                    RobotLink.send(EmoNotifListener.buildMessage("EMOBOX", "Background test",
+                        "If you see this, notifications work even when the app is closed.", "E", 240))
+                    result.success(true)
+                }
                 "batteryUnrestricted" -> {
                     val pm = getSystemService(POWER_SERVICE) as PowerManager
                     result.success(Build.VERSION.SDK_INT < 23 || pm.isIgnoringBatteryOptimizations(packageName))

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../bot_link.dart';
@@ -13,16 +15,26 @@ class _AlertsTabState extends State<AlertsTab> with WidgetsBindingObserver {
   final fw = NotifForwarder.instance;
   final link = BotLink.instance;
   double? nsec;
+  String bgStatus = '...';
+  Timer? _poll;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     fw.refreshPermission();
+    _refreshBg();
+    _poll = Timer.periodic(const Duration(seconds: 2), (_) => _refreshBg());
+  }
+
+  Future<void> _refreshBg() async {
+    final s = await fw.backgroundStatus();
+    if (mounted && s != bgStatus) setState(() => bgStatus = s);
   }
 
   @override
   void dispose() {
+    _poll?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -119,6 +131,20 @@ class _AlertsTabState extends State<AlertsTab> with WidgetsBindingObserver {
                     ]),
                   ),
                 ),
+              ListTile(
+                leading: Icon(bgStatus == 'connected' ? Icons.link : Icons.link_off,
+                    color: bgStatus == 'connected' ? Colors.green : null),
+                title: const Text('Background link to robot'),
+                subtitle: Text(bgStatus),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.notifications_active_outlined),
+                  label: const Text('Test the background path'),
+                  onPressed: fw.enabled && fw.permissionGranted ? fw.testBackground : null,
+                ),
+              ),
               if (fw.lastForwarded.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),

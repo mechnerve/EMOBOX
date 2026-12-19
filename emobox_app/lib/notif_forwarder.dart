@@ -107,6 +107,21 @@ class NotifForwarder extends ChangeNotifier {
     await _save();
   }
 
+  /// Status of the background link (the one that works with the app closed).
+  Future<String> backgroundStatus() async {
+    if (!supported) return 'not available on iPhone';
+    try {
+      return await _ctl.invokeMethod<String>('linkStatus') ?? '?';
+    } catch (e) {
+      return 'unknown';
+    }
+  }
+
+  /// Sends a test notification through the background link (not the app's own link).
+  Future<void> testBackground() async {
+    if (supported) await _ctl.invokeMethod('testNative');
+  }
+
   /// Called by BotLink after connecting to (or forgetting) a robot.
   Future<void> setRobotAddress(String addr) async {
     robotAddress = addr;
