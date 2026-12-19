@@ -90,7 +90,8 @@ emobox_code/
    - `lib/`
    - `pubspec.yaml`
    - `android/`
-4. Delete `emobox_app_build/test/`.
+4. Delete `emobox_app_build/test/`. Then open `emobox_app_build/android/app/build.gradle.kts`, find the line
+   `compileSdk = flutter.compileSdkVersion` and change it to `compileSdk = 37`.
 5. Build:
    ```
    cd emobox_app_build

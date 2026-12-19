@@ -45,7 +45,7 @@ object RobotLink {
             c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
     /** Start (or keep) a link to the saved robot. Safe to call often. */
-    fun start(context: Context) = main.post {
+    fun start(context: Context): Boolean = main.post {
         val c = context.applicationContext
         ctx = c
         val addr = Prefs.address(c)
@@ -72,7 +72,7 @@ object RobotLink {
     }
 
     /** Queue a JSON message; sent now if connected, else when the robot comes back (max 5 kept). */
-    fun send(json: String) = main.post {
+    fun send(json: String): Boolean = main.post {
         val bytes = json.toByteArray(Charsets.UTF_8)
         while (queue.size >= 5) queue.removeFirst()
         queue.addLast(bytes)
@@ -96,7 +96,7 @@ object RobotLink {
                 g.writeCharacteristic(ch)
             }
         } catch (e: SecurityException) { false }
-        if (!writing) { queue.addFirst(data); main.postDelayed({ pump() }, 300) }
+        if (!writing) { queue.addFirst(data); main.postDelayed(Runnable { pump() }, 300L) }
     }
 
     private fun syncTime() {
@@ -119,7 +119,7 @@ object RobotLink {
                         // odd error (e.g. 133): start over in 10 s
                         val c = ctx
                         stop()
-                        if (c != null) main.postDelayed({ start(c) }, 10_000)
+                        if (c != null) main.postDelayed(Runnable { start(c) }, 10_000L)
                     }
                     // otherwise autoConnect keeps waiting for the robot
                 }

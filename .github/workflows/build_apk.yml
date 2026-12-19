@@ -30,6 +30,9 @@ jobs:
           rm -rf build_app/lib build_app/test
           cp -r emobox_app/lib emobox_app/pubspec.yaml build_app/
           cp -r emobox_app/android/. build_app/android/
+          # permission_handler needs Android SDK 37 to compile against
+          sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 37/' build_app/android/app/build.gradle.kts
+          grep -n "compileSdk" build_app/android/app/build.gradle.kts
 
       - name: Build APK
         working-directory: build_app
