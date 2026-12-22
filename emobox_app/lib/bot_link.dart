@@ -1,5 +1,12 @@
 // EMOBOX app - Bluetooth link to the robot (flutter_blue_plus 2.x)
-// Commands are small JSON objects with "c" = command name (see firmware README).
+//
+// * Commands are small JSON objects with "c" = command name (see README).
+// * Every command carries an "id"; firmware 2.0+ answers with {"t":"ack","id":..}
+//   so the app knows it arrived. Missing receipts show a "link problem" banner.
+// * If the robot drops out while the app is open, the app keeps trying to
+//   reconnect on its own and the screen stays where it is.
+// * Sliders use sendLive(): at most ~12 updates per second, always ending on the
+//   final value, so dragging feels instant without flooding the robot.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
@@ -8,7 +15,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import 'notif_forwarder.dart';
+
+enum LinkStatus { offline, connecting, connected, reconnecting }
 
 class BotLink extends ChangeNotifier {
   BotLink._();
@@ -20,14 +30,17 @@ class BotLink extends ChangeNotifier {
 
   BluetoothDevice? device;
   BluetoothCharacteristic? _cmd;
-  bool connecting = false;
+  LinkStatus status = LinkStatus.offline;
   String? error;
 
-  /// Latest robot state: bat, mv, mode, mood, move, fw
+  /// Latest robot state: mode, mood, move, fw, up
   Map<String, dynamic> state = {};
 
   /// Latest robot settings: name, col, size, bright, sleep, idle, auto, notif, nsec, speed, trim
   Map<String, dynamic> cfg = {};
+
+  /// true when the last commands were not confirmed by the robot
+  bool linkProblem = false;
 
   final _events = StreamController<Map<String, dynamic>>.broadcast();
 
@@ -36,9 +49,28 @@ class BotLink extends ChangeNotifier {
 
   StreamSubscription<BluetoothConnectionState>? _connSub;
   Future<void> _writeChain = Future.value();
+  bool _wantConnected = false; // user wants to be connected (reconnect if dropped)
+  Timer? _retry;
+  int _retryCount = 0;
+  int _nextId = 1;
+  final Map<int, Timer> _awaitingAck = {};
+  final Map<String, Map<String, dynamic>> _liveLatest = {};
+  final Map<String, Timer> _liveTimers = {};
+  final Map<String, DateTime> _liveLastSent = {};
 
-  bool get connected => _cmd != null && (device?.isConnected ?? false);
+  bool get connected => status == LinkStatus.connected && _cmd != null;
+  bool get hasRobot => status != LinkStatus.offline; // connected or getting there
   String get robotName => (cfg['name'] as String?) ?? device?.platformName ?? 'EMOBOX';
+  String get firmware => (state['fw'] ?? '').toString();
+  bool get _robotSendsAcks {
+    final major = int.tryParse(firmware.split('.').first) ?? 0;
+    return major >= 2;
+  }
+
+  void _set(LinkStatus s) {
+    status = s;
+    notifyListeners();
+  }
 
   // ---------------------------------------------------------------- permissions
   Future<bool> ensurePermissions() async {
@@ -67,21 +99,42 @@ class BotLink extends ChangeNotifier {
         await FlutterBluePlus.turnOn();
       } catch (_) {}
     }
-    await FlutterBluePlus.startScan(withServices: [serviceUuid], timeout: const Duration(seconds: 12));
+    try {
+      await FlutterBluePlus.startScan(withServices: [serviceUuid], timeout: const Duration(seconds: 12));
+    } catch (e) {
+      error = 'Could not search for robots: $e';
+      notifyListeners();
+    }
   }
 
-  Future<void> stopScan() => FlutterBluePlus.stopScan();
+  Future<void> stopScan() async {
+    try {
+      await FlutterBluePlus.stopScan();
+    } catch (_) {}
+  }
 
   Future<String?> lastDeviceId() async => (await SharedPreferences.getInstance()).getString('last_bot');
 
   // --------------------------------------------------------------- connecting
   Future<void> connect(BluetoothDevice d) async {
-    if (connecting) return;
-    connecting = true;
+    if (status == LinkStatus.connecting) return;
+    _wantConnected = true;
+    _retry?.cancel();
+    _retryCount = 0;
+    device = d;
     error = null;
-    notifyListeners();
+    _set(LinkStatus.connecting);
+    await stopScan();
+    final ok = await _open(d);
+    if (!ok) {
+      _wantConnected = false;
+      _set(LinkStatus.offline);
+    }
+  }
+
+  /// Opens the link. Returns true when ready.
+  Future<bool> _open(BluetoothDevice d) async {
     try {
-      await stopScan();
       await d.connect(license: License.nonprofit, timeout: const Duration(seconds: 15));
       final services = await d.discoverServices();
       final svc = services.firstWhere((s) => s.uuid == serviceUuid,
@@ -98,37 +151,67 @@ class BotLink extends ChangeNotifier {
       d.cancelWhenDisconnected(valSub);
       await st.setNotifyValue(true);
 
-      device = d;
       _cmd = cmd;
+      linkProblem = false;
       await _connSub?.cancel();
-      _connSub = d.connectionState.listen((s) {
-        if (s == BluetoothConnectionState.disconnected) {
-          _cmd = null;
-          notifyListeners();
-        }
-      });
-      (await SharedPreferences.getInstance()).setString('last_bot', d.remoteId.str);
+      _connSub = d.connectionState.listen(_onConnectionState);
+      _set(LinkStatus.connected);
+      _retryCount = 0;
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('last_bot', d.remoteId.str);
       // let the Android background service link to this robot too (notifications while app is closed)
       await NotifForwarder.instance.setRobotAddress(d.remoteId.str);
       await syncTime();
       await send({'c': 'get'});
+      return true;
     } catch (e) {
-      error = 'Could not connect: $e';
+      error = _friendly(e);
       _cmd = null;
       try {
         await d.disconnect();
       } catch (_) {}
-    } finally {
-      connecting = false;
       notifyListeners();
+      return false;
     }
   }
 
+  void _onConnectionState(BluetoothConnectionState s) {
+    if (s != BluetoothConnectionState.disconnected) return;
+    _cmd = null;
+    _clearAcks();
+    if (_wantConnected) {
+      _set(LinkStatus.reconnecting);
+      _scheduleRetry();
+    } else {
+      _set(LinkStatus.offline);
+    }
+  }
+
+  void _scheduleRetry() {
+    _retry?.cancel();
+    final d = device;
+    if (d == null || !_wantConnected) return;
+    // 1 s, 2 s, 4 s ... then every 8 s
+    final wait = Duration(seconds: [1, 2, 4, 8][_retryCount.clamp(0, 3)]);
+    _retryCount++;
+    _retry = Timer(wait, () async {
+      if (!_wantConnected || status == LinkStatus.connected) return;
+      final ok = await _open(d);
+      if (!ok && _wantConnected) _scheduleRetry();
+    });
+  }
+
   Future<void> disconnect() async {
+    _wantConnected = false;
+    _retry?.cancel();
     final d = device;
     _cmd = null;
-    notifyListeners();
-    await d?.disconnect();
+    _clearAcks();
+    _set(LinkStatus.offline);
+    try {
+      await d?.disconnect();
+    } catch (_) {}
   }
 
   Future<void> forget() async {
@@ -136,40 +219,87 @@ class BotLink extends ChangeNotifier {
     await NotifForwarder.instance.setRobotAddress('');
     await disconnect();
     device = null;
+    state = {};
+    cfg = {};
     notifyListeners();
+  }
+
+  String _friendly(Object e) {
+    final s = e.toString();
+    if (s.contains('Timed out') || s.contains('timeout')) return 'The robot did not answer. Is it switched on and close by?';
+    if (s.contains('not an EMOBOX')) return 'That device is not an EMOBOX.';
+    return 'Could not connect ($s)';
   }
 
   // ------------------------------------------------------------------ sending
   /// Biggest JSON message the robot can take in one go.
-  int get maxPayload => 240;   // long writes handle anything up to 512 bytes
+  int get maxPayload => 240;
 
-  /// false if the last command could not be delivered to the robot
-  bool lastSendOk = true;
-
+  /// Sends one command. Never throws; a failure shows the link-problem banner.
   Future<void> send(Map<String, dynamic> msg) {
     final c = _cmd;
     if (c == null) return Future.value();
-    final bytes = utf8.encode(jsonEncode(msg));
+    final id = _nextId++;
+    final withId = {...msg, 'id': id};
+    final bytes = utf8.encode(jsonEncode(withId));
     if (bytes.length > 500) {
       debugPrint('EMOBOX: message too long (${bytes.length}), not sent');
       return Future.value();
     }
     // If the packet size is still small (the link may have been opened by the
-    // background notification service), send it as a "long write": the robot
-    // accepts up to 512 bytes that way. Never silently drop a command.
+    // background notification service), use a "long write": the robot accepts
+    // up to 512 bytes that way. Never silently drop a command.
     final long = bytes.length > (device?.mtuNow ?? 23) - 3;
-    // one write at a time, in order
-    _writeChain = _writeChain
-        .then((_) => c.write(bytes, allowLongWrite: long))
-        .timeout(const Duration(seconds: 6))
-        .then((_) {
-      lastSendOk = true;
-    }).catchError((Object e) {
-      lastSendOk = false;
-      debugPrint('EMOBOX write failed: $e');
-      notifyListeners();
+    _writeChain = _writeChain.then((_) async {
+      try {
+        await c.write(bytes, allowLongWrite: long).timeout(const Duration(seconds: 6));
+        if (_robotSendsAcks) {
+          _awaitingAck[id] = Timer(const Duration(seconds: 3), () {
+            _awaitingAck.remove(id);
+            if (!linkProblem) {
+              linkProblem = true;
+              notifyListeners();
+            }
+          });
+        } else if (linkProblem) {
+          linkProblem = false;
+          notifyListeners();
+        }
+      } catch (e) {
+        debugPrint('EMOBOX write failed: $e');
+        linkProblem = true;
+        notifyListeners();
+      }
     });
     return _writeChain;
+  }
+
+  /// For sliders and drag pads: sends at most every 80 ms per [key], and always
+  /// sends the last value when the finger stops.
+  void sendLive(String key, Map<String, dynamic> msg) {
+    _liveLatest[key] = msg;
+    if (_liveTimers[key]?.isActive ?? false) return;
+    final last = _liveLastSent[key];
+    final since = last == null ? 1000 : DateTime.now().difference(last).inMilliseconds;
+    if (since >= 80) {
+      _flushLive(key);
+    } else {
+      _liveTimers[key] = Timer(Duration(milliseconds: 80 - since), () => _flushLive(key));
+    }
+  }
+
+  void _flushLive(String key) {
+    final m = _liveLatest.remove(key);
+    if (m == null) return;
+    _liveLastSent[key] = DateTime.now();
+    send(m);
+  }
+
+  void _clearAcks() {
+    for (final t in _awaitingAck.values) {
+      t.cancel();
+    }
+    _awaitingAck.clear();
   }
 
   Future<void> syncTime() {
@@ -194,6 +324,14 @@ class BotLink extends ChangeNotifier {
     try {
       final m = jsonDecode(utf8.decode(value, allowMalformed: true)) as Map<String, dynamic>;
       switch (m['t']) {
+        case 'ack':
+          final id = (m['id'] as num?)?.toInt();
+          _awaitingAck.remove(id)?.cancel();
+          if (linkProblem && _awaitingAck.isEmpty) {
+            linkProblem = false;
+            notifyListeners();
+          }
+          return; // nothing else changed
         case 'state':
           state = m;
           break;

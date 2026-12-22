@@ -1,6 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../bot_link.dart';
+import '../notif_forwarder.dart';
+import '../theme.dart';
+import 'alerts_page.dart';
+
+const appVersion = '2.0.0';
 
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
@@ -10,200 +16,237 @@ class SettingsTab extends StatefulWidget {
 
 class _SettingsTabState extends State<SettingsTab> {
   final link = BotLink.instance;
-  final nameCtl = TextEditingController();
-  List<double>? trims; // while dragging
+  List<double>? trims; // while calibrating
   bool trimDirty = false;
 
   static const sleepChoices = [0, 2, 5, 10, 20, 30, 60];
   static const servoNames = ['Left hip', 'Right hip', 'Left ankle', 'Right ankle'];
 
-  @override
-  void dispose() {
-    nameCtl.dispose();
-    super.dispose();
-  }
-
-  Future<bool> _confirm(String title, String body) async {
+  Future<bool> _confirm(String title, String body, {String ok = 'OK', bool danger = false}) async {
     return await showDialog<bool>(
           context: context,
           builder: (c) => AlertDialog(
+            backgroundColor: Emo.surface,
             title: Text(title),
             content: Text(body),
             actions: [
               TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-              FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('OK')),
+              FilledButton(
+                style: danger ? FilledButton.styleFrom(backgroundColor: Emo.red, foregroundColor: Colors.white) : null,
+                onPressed: () => Navigator.pop(c, true),
+                child: Text(ok),
+              ),
             ],
           ),
         ) ??
         false;
   }
 
+  Future<void> _rename() async {
+    final ctl = TextEditingController(text: link.robotName);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dc) => AlertDialog(
+        backgroundColor: Emo.surface,
+        title: const Text('Robot name'),
+        content: TextField(controller: ctl, maxLength: 20, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dc, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dc, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    final n = ctl.text.replaceAll(RegExp(r'[^A-Za-z0-9 _-]'), '').trim();
+    ctl.dispose();
+    if (ok == true && n.isNotEmpty) {
+      await link.setting({'name': n});
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Saved. The new Bluetooth name appears after the robot restarts.')));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
     return ListenableBuilder(
-      listenable: link,
+      listenable: Listenable.merge([link, NotifForwarder.instance]),
       builder: (context, _) {
         final c = link.cfg;
         final sleep = (c['sleep'] as num?)?.toInt() ?? 10;
-        final speed = (c['speed'] as num?)?.toInt() ?? 2;
         final robotTrim = ((c['trim'] as List?) ?? [0, 0, 0, 0]).map((e) => (e as num).toDouble()).toList();
         final tr = trims ?? robotTrim;
+        final fw = NotifForwarder.instance;
         return ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
           children: [
-            Text('Robot', style: t.titleMedium),
-            ListTile(
-              leading: const Icon(Icons.badge_outlined),
-              title: const Text('Name'),
-              subtitle: Text(link.robotName),
-              trailing: const Icon(Icons.edit),
-              onTap: () async {
-                nameCtl.text = link.robotName;
-                final ok = await showDialog<bool>(
-                  context: context,
-                  builder: (dc) => AlertDialog(
-                    title: const Text('Robot name'),
-                    content: TextField(controller: nameCtl, maxLength: 20, autofocus: true),
-                    actions: [
-                      TextButton(onPressed: () => Navigator.pop(dc, false), child: const Text('Cancel')),
-                      FilledButton(onPressed: () => Navigator.pop(dc, true), child: const Text('Save')),
-                    ],
-                  ),
-                );
-                final n = nameCtl.text.replaceAll(RegExp(r'[^A-Za-z0-9 _-]'), '').trim();
-                if (ok == true && n.isNotEmpty) {
-                  await link.setting({'name': n});
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Saved. The new Bluetooth name shows after the robot restarts.')));
-                  }
-                }
-              },
-            ),
-            const Divider(height: 24),
-            Text('Power & behaviour', style: t.titleMedium),
-            ListTile(
-              leading: const Icon(Icons.bedtime_outlined),
-              title: const Text('Go to sleep when nobody plays'),
-              trailing: DropdownButton<int>(
-                value: sleepChoices.contains(sleep) ? sleep : 10,
-                items: [
-                  for (final m in sleepChoices)
-                    DropdownMenuItem(value: m, child: Text(m == 0 ? 'Never' : '$m min')),
-                ],
-                onChanged: (v) => link.setting({'sleep': v}),
-              ),
-            ),
-            SwitchListTile(
-              secondary: const Icon(Icons.remove_red_eye_outlined),
-              title: const Text('Idle animations'),
-              subtitle: const Text('Blinks and looks around'),
-              value: c['idle'] as bool? ?? true,
-              onChanged: (v) => link.setting({'idle': v}),
-            ),
-            SwitchListTile(
-              secondary: const Icon(Icons.directions_walk),
-              title: const Text('Move by itself'),
-              subtitle: const Text('Little walks and dances now and then (uses more battery)'),
-              value: c['auto'] as bool? ?? false,
-              onChanged: (v) => link.setting({'auto': v}),
-            ),
-            ListTile(
-              leading: const Icon(Icons.speed),
-              title: const Text('Walking speed'),
-              subtitle: SegmentedButton<int>(
-                segments: const [
-                  ButtonSegment(value: 1, label: Text('Slow')),
-                  ButtonSegment(value: 2, label: Text('Normal')),
-                  ButtonSegment(value: 3, label: Text('Fast')),
-                ],
-                selected: {speed},
-                onSelectionChanged: (s) => link.setting({'speed': s.first}),
-              ),
-            ),
-            const Divider(height: 24),
-            Text('Servo calibration', style: t.titleMedium),
-            Text('If a leg is not straight when standing, move its slider until it is, then Save.', style: t.bodySmall),
-            for (int i = 0; i < 4; i++)
+            const SectionTitle('Robot'),
+            _Group(children: [
               ListTile(
-                title: Text('${servoNames[i]}  ${tr[i].round() >= 0 ? '+' : ''}${tr[i].round()}°'),
-                subtitle: Slider(
-                  value: tr[i].clamp(-30, 30),
-                  min: -30,
-                  max: 30,
-                  divisions: 60,
-                  onChanged: (v) => setState(() {
-                    trims ??= List.of(robotTrim);
-                    trims![i] = v;
-                    trimDirty = true;
-                  }),
-                  onChangeEnd: (v) => link.send({'c': 'trim', 'i': i, 'v': v.round()}),
-                ),
+                leading: const Icon(Icons.badge_outlined),
+                title: const Text('Name'),
+                subtitle: Text(link.robotName, style: const TextStyle(color: Emo.muted)),
+                trailing: const Icon(Icons.edit_outlined, size: 20),
+                onTap: _rename,
               ),
-            Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-              TextButton(
-                onPressed: !trimDirty
-                    ? null
-                    : () async {
-                        for (int i = 0; i < 4; i++) {
-                          await link.send({'c': 'trim', 'i': i, 'v': robotTrim[i].round()});
-                        }
-                        setState(() {
-                          trims = null;
-                          trimDirty = false;
-                        });
-                      },
-                child: const Text('Undo'),
-              ),
-              const SizedBox(width: 8),
-              FilledButton(
-                onPressed: !trimDirty
-                    ? null
-                    : () async {
-                        await link.send({'c': 'trim', 'i': -1, 'save': true});
-                        setState(() {
-                          trims = null;
-                          trimDirty = false;
-                        });
-                      },
-                child: const Text('Save calibration'),
+              ListTile(
+                leading: const Icon(Icons.notifications_outlined),
+                title: const Text('Phone notifications'),
+                subtitle: Text(
+                    !fw.supported ? 'Android only' : (fw.enabled && fw.permissionGranted ? 'On' : 'Off'),
+                    style: const TextStyle(color: Emo.muted)),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AlertsPage())),
               ),
             ]),
-            const Divider(height: 24),
-            Text('Info', style: t.titleMedium),
-            ListTile(
-              leading: const Icon(Icons.battery_std),
-              title: Text('Battery ${link.state['bat'] ?? '-'}%'),
-              subtitle: Text('${link.state['mv'] ?? '-'} mV'),
+            const SectionTitle('Behaviour'),
+            _Group(children: [
+              ListTile(
+                leading: const Icon(Icons.bedtime_outlined),
+                title: const Text('Sleep when nobody plays'),
+                trailing: DropdownButton<int>(
+                  value: sleepChoices.contains(sleep) ? sleep : 10,
+                  underline: const SizedBox(),
+                  dropdownColor: Emo.surface2,
+                  items: [
+                    for (final m in sleepChoices) DropdownMenuItem(value: m, child: Text(m == 0 ? 'Never' : 'after $m min')),
+                  ],
+                  onChanged: (v) => link.setting({'sleep': v}),
+                ),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.remove_red_eye_outlined),
+                title: const Text('Lively eyes'),
+                subtitle: const Text('Blinks, glances and little moods', style: TextStyle(color: Emo.muted)),
+                value: c['idle'] as bool? ?? true,
+                onChanged: (v) => link.setting({'idle': v}),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.directions_walk),
+                title: const Text('Move by itself'),
+                subtitle: const Text('Small wiggles now and then', style: TextStyle(color: Emo.muted)),
+                value: c['auto'] as bool? ?? false,
+                onChanged: (v) => link.setting({'auto': v}),
+              ),
+            ]),
+            SectionTitle('Leg calibration',
+                trailing: trimDirty
+                    ? const Text('not saved', style: TextStyle(color: Emo.amber, fontSize: 12, fontWeight: FontWeight.w700))
+                    : null),
+            GlowCard(
+              glow: trimDirty ? Emo.amber : null,
+              child: Column(children: [
+                const Text('If a leg is not straight when the robot stands, slide it until it is. '
+                    'The leg moves gently while you slide.',
+                    style: TextStyle(color: Emo.muted, fontSize: 13)),
+                const SizedBox(height: 8),
+                for (int i = 0; i < 4; i++)
+                  Row(children: [
+                    SizedBox(width: 92, child: Text(servoNames[i], style: const TextStyle(fontWeight: FontWeight.w600))),
+                    Expanded(
+                      child: Slider(
+                        value: tr[i].clamp(-30, 30),
+                        min: -30,
+                        max: 30,
+                        divisions: 60,
+                        onChanged: (v) {
+                          setState(() {
+                            trims ??= List.of(robotTrim);
+                            trims![i] = v;
+                            trimDirty = true;
+                          });
+                          link.sendLive('trim$i', {'c': 'trim', 'i': i, 'v': v.round()});
+                        },
+                      ),
+                    ),
+                    SizedBox(
+                      width: 44,
+                      child: Text('${tr[i].round() >= 0 ? '+' : ''}${tr[i].round()}°',
+                          textAlign: TextAlign.right, style: const TextStyle(color: Emo.cyan, fontWeight: FontWeight.w800)),
+                    ),
+                  ]),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: !trimDirty
+                          ? null
+                          : () async {
+                              for (int i = 0; i < 4; i++) {
+                                await link.send({'c': 'trim', 'i': i, 'v': robotTrim[i].round()});
+                              }
+                              setState(() {
+                                trims = null;
+                                trimDirty = false;
+                              });
+                            },
+                      child: const Text('Undo'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: !trimDirty
+                          ? null
+                          : () async {
+                              HapticFeedback.mediumImpact();
+                              await link.send({'c': 'trim', 'i': -1, 'save': true});
+                              setState(() {
+                                trims = null;
+                                trimDirty = false;
+                              });
+                            },
+                      child: const Text('Save'),
+                    ),
+                  ),
+                ]),
+              ]),
             ),
-            ListTile(
-              leading: const Icon(Icons.memory),
-              title: Text('Firmware ${link.state['fw'] ?? '-'}'),
-              subtitle: Text(link.device?.remoteId.str ?? ''),
-            ),
-            const Divider(height: 24),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              OutlinedButton.icon(
-                icon: const Icon(Icons.bluetooth_disabled),
-                label: const Text('Disconnect'),
-                onPressed: link.disconnect,
+            const SectionTitle('About'),
+            _Group(children: [
+              _info(Icons.memory, 'Robot firmware', link.firmware.isEmpty ? '–' : link.firmware),
+              _info(Icons.phone_android, 'App version', appVersion),
+              _info(Icons.bluetooth, 'Robot address', link.device?.remoteId.str ?? '–'),
+              _info(Icons.timer_outlined, 'Robot on for', _uptime((link.state['up'] as num?)?.toInt())),
+            ]),
+            const SectionTitle('Connection'),
+            Row(children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.bluetooth_disabled, size: 18),
+                  label: const Text('Disconnect'),
+                  onPressed: link.disconnect,
+                ),
               ),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.link_off),
-                label: const Text('Forget robot'),
-                onPressed: link.forget,
+              const SizedBox(width: 12),
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.restart_alt, size: 18),
+                  label: const Text('Restart robot'),
+                  onPressed: () => link.send({'c': 'restart'}),
+                ),
               ),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.restart_alt),
-                label: const Text('Restart robot'),
-                onPressed: () => link.send({'c': 'restart'}),
+            ]),
+            const SectionTitle('Danger zone'),
+            _Group(children: [
+              ListTile(
+                leading: const Icon(Icons.link_off, color: Emo.amber),
+                title: const Text('Forget this robot'),
+                subtitle: const Text('The app stops reconnecting to it', style: TextStyle(color: Emo.muted)),
+                onTap: () async {
+                  if (await _confirm('Forget robot?', 'You can connect again any time from the search screen.', ok: 'Forget')) {
+                    await link.forget();
+                  }
+                },
               ),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.delete_forever),
-                label: const Text('Factory reset'),
-                onPressed: () async {
-                  if (await _confirm('Factory reset?', 'All robot settings and calibration go back to default.')) {
+              ListTile(
+                leading: const Icon(Icons.delete_forever, color: Emo.red),
+                title: const Text('Factory reset robot', style: TextStyle(color: Emo.red)),
+                subtitle: const Text('Name, colours, behaviour and calibration go back to default',
+                    style: TextStyle(color: Emo.muted)),
+                onTap: () async {
+                  if (await _confirm('Factory reset?', 'All robot settings and leg calibration will be erased.',
+                      ok: 'Reset', danger: true)) {
                     await link.send({'c': 'factory'});
                   }
                 },
@@ -212,6 +255,41 @@ class _SettingsTabState extends State<SettingsTab> {
           ],
         );
       },
+    );
+  }
+
+  Widget _info(IconData i, String t, String v) => ListTile(
+        leading: Icon(i),
+        title: Text(t),
+        trailing: Text(v, style: const TextStyle(color: Emo.muted)),
+      );
+
+  String _uptime(int? s) {
+    if (s == null) return '–';
+    if (s < 60) return '$s s';
+    if (s < 3600) return '${s ~/ 60} min';
+    return '${s ~/ 3600} h ${(s % 3600) ~/ 60} min';
+  }
+}
+
+class _Group extends StatelessWidget {
+  final List<Widget> children;
+  const _Group({required this.children});
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Emo.surface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: Emo.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: [
+        for (int i = 0; i < children.length; i++) ...[
+          if (i > 0) const Divider(indent: 56),
+          children[i],
+        ],
+      ]),
     );
   }
 }

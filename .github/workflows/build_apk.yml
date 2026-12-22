@@ -27,18 +27,36 @@ jobs:
       - name: Create Flutter project and copy EMOBOX files in
         run: |
           flutter create --org com.emobox --project-name emobox_app --platforms android,ios build_app
-          rm -rf build_app/lib build_app/test
+          rm -rf build_app/lib build_app/test build_app/android/app/src/main/res/mipmap-*
           cp -r emobox_app/lib emobox_app/pubspec.yaml build_app/
           cp -r emobox_app/android/. build_app/android/
           # permission_handler needs Android SDK 37 to compile against
           sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 37/' build_app/android/app/build.gradle.kts
           grep -n "compileSdk" build_app/android/app/build.gradle.kts
 
-      - name: Build APK
+      - name: Release signing (only when the secrets are set)
+        env:
+          KEYSTORE_B64: ${{ secrets.EMOBOX_KEYSTORE_B64 }}
+          KEY_PASS: ${{ secrets.EMOBOX_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > build_app/android/app/emobox-release.jks
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=emobox\nstoreFile=emobox-release.jks\n' "$KEY_PASS" "$KEY_PASS" > build_app/android/key.properties
+            python3 emobox_app/tools/patch_signing.py build_app/android/app/build.gradle.kts
+            echo "Signed with the permanent EMOBOX key"
+          else
+            echo "::warning::Signing secrets not set - this APK uses a temporary debug key"
+          fi
+
+      - name: Check the code
         working-directory: build_app
         run: |
           flutter pub get
-          flutter build apk --release
+          flutter analyze --no-fatal-infos --no-fatal-warnings lib
+
+      - name: Build APK
+        working-directory: build_app
+        run: flutter build apk --release --build-name 2.0.0 --build-number ${{ github.run_number }}
 
       - uses: actions/upload-artifact@v4
         with:
