@@ -1,5 +1,5 @@
 // ============================================================================
-//  EMOBOX firmware  v1.1.0
+//  EMOBOX firmware  v1.2.0  (battery monitoring removed for now)
 //  ESP32-C3 Super Mini + 1.28" GC9A01 round display + 4 x MG90S + 18650
 //
 //  Arduino IDE setup (see README):
@@ -14,9 +14,9 @@
 #include <Arduino_GFX_Library.h>
 #include <time.h>
 #include <esp_random.h>
+#include <esp_system.h>
 #include "config.h"
 #include "settings.h"
-#include "power.h"
 #include "motion.h"
 #include "eyes.h"
 #include "ble_link.h"
@@ -24,11 +24,13 @@
 // ---------------- hardware objects ------------------------------------------
 Arduino_DataBus* bus = new Arduino_ESP32SPI(PIN_TFT_DC, PIN_TFT_CS, PIN_TFT_SCK, PIN_TFT_MOSI, GFX_NOT_DEFINED);
 Arduino_GFX*     panel = new Arduino_GC9A01(bus, PIN_TFT_RST, DISPLAY_ROTATION, true /*IPS*/);
-Arduino_Canvas*  canvas = new Arduino_Canvas(SCREEN_W, SCREEN_H, panel);
+// 8-bit screen buffer: 57.6 KB instead of 115 KB, so it fits next to Bluetooth
+Arduino_Canvas_Indexed* canvas = new Arduino_Canvas_Indexed(SCREEN_W, SCREEN_H, panel);
+Arduino_GFX*     gfx = nullptr;           // what the face is drawn on (buffer, or the panel itself)
+bool             screenBuffered = false;
 
 Settings      S;
 SettingsStore store;
-Power         power;
 Motion        motion;
 Eyes          eyes;
 Link          ble;           // not called 'link': that name is taken by the C library
@@ -97,8 +99,7 @@ void sendState() {
   if (!ble.connected()) return;
   JsonDocument d;
   d["t"] = "state";
-  d["bat"] = power.percent();                 // -1 = no battery reading
-  d["mv"] = power.millivolts();
+  d["bat"] = -1;                              // battery monitoring not fitted yet
   d["mode"] = MODE_NAMES[mode];
   d["mood"] = MOOD_NAMES[eyes.mood()];
   d["move"] = motion.busy();
@@ -251,37 +252,18 @@ void petBehaviour() {               // called once per second
     static const Mood m[] = {M_HAPPY, M_SURPRISED, M_LOVE, M_HAPPY};
     eyes.setMood(m[random(4)], 1800);
   }
-  bool batteryOk = !power.present() || power.percent() > 20;
-  if (S.autoMove && !motion.busy() && now > nextAutoMove && batteryOk) {
+  if (S.autoMove && !motion.busy() && now > nextAutoMove) {
     static const Gait g[] = {G_SWING, G_TIPTOE, G_SHAKE};
     motion.start(g[random(3)], 2, 2);
     scheduleAutoMove();
   }
 }
 
-void checkSleepAndBattery() {
+void checkSleep() {
   uint32_t now = millis();
   if (mode != MODE_SLEEP && S.sleepMin > 0 && !motion.busy() &&
       now - lastActivity > S.sleepMin * 60000UL) {
     setMode(MODE_SLEEP);
-  }
-  // Battery nearly empty: go to sleep ONCE. If you wake it from the app it stays
-  // awake (normal sleep timer still applies) until the battery is charged again.
-  static bool emptyHandled = false;
-  if (power.present()) {
-    int p = power.percent();
-    if (p <= BATT_EMPTY_PCT) {
-      if (!emptyHandled && mode != MODE_SLEEP && now - lastActivity > 30000) {
-        emptyHandled = true;
-        Serial.printf("[power] battery empty (%d mV) - sleeping\n", power.millivolts());
-        sendEvent("battery", "level", "empty");
-        setMode(MODE_SLEEP);
-      }
-    } else if (p > BATT_EMPTY_PCT + 5) {
-      emptyHandled = false;                       // charged again
-    }
-    if (p <= BATT_LOW_PCT && mode == MODE_PET && eyes.mood() == M_NEUTRAL && random(20) == 0)
-      eyes.setMood(M_SLEEPY, 4000);               // yawns now and then when low
   }
 }
 
@@ -304,7 +286,7 @@ void drawFrame() {
     eyes.drawClock(hh, mm, ss, date, timeSynced);
   }
   else { eyes.drawFace(); }
-  canvas->flush();
+  if (screenBuffered) canvas->flush();
 }
 
 void updateLed() {
@@ -322,28 +304,41 @@ void setup() {
 
   delay(800);                                   // time for Serial Monitor to attach
   Serial.printf("\nEMOBOX %s starting\n", FW_VERSION);
+  int rr = (int)esp_reset_reason();
+  Serial.printf("[boot] reset reason %d%s\n", rr,
+                rr == ESP_RST_BROWNOUT ? "  << POWER DIP: servos are pulling too much current from USB" :
+                rr == ESP_RST_PANIC    ? "  << the program crashed last time" : "");
   store.load(S);
-  power.begin();
 
   // Bluetooth first: it needs a big block of memory, the screen buffer comes after
   if (!ble.begin(S.name)) Serial.println("!! Bluetooth did not start - the phone will not find the robot");
 
-  Serial.printf("[screen] starting (free memory %u bytes)\n", (unsigned)ESP.getFreeHeap());
-  if (!canvas->begin(TFT_SPI_HZ)) {
-    // stop here instead of crashing: either the display or the screen memory failed
-    Serial.println("display init failed - check wiring, or not enough memory");
-    while (true) { digitalWrite(PIN_LED, !digitalRead(PIN_LED)); delay(100); }
+  Serial.printf("[screen] starting (free %u bytes, largest block %u bytes)\n",
+                (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+  if (!panel->begin(TFT_SPI_HZ)) Serial.println("[screen] display did not start - check wiring");
+  if (canvas->begin(GFX_SKIP_OUTPUT_BEGIN)) {     // only reserves the buffer memory
+    gfx = canvas; screenBuffered = true;
+    Serial.println("[screen] OK");
+  } else {
+    // not enough memory for a buffer: draw straight on the screen (a bit of flicker,
+    // but everything keeps working). Never stop the program here.
+    gfx = panel; screenBuffered = false;
+    Serial.println("[screen] no memory for a buffer - drawing directly (may flicker)");
   }
-  canvas->fillScreen(0x0000);
-  eyes.begin(canvas);
+  gfx->fillScreen(0x0000);
+  eyes.begin(gfx);
   applyLook();
   eyes.setMood(M_HAPPY, 2000);
 
+#if ENABLE_SERVOS
+  Serial.println("[servo] starting (one at a time)");
   motion.begin(S.trim);
+#else
+  Serial.println("[servo] disabled in config.h");
+#endif
 
   lastActivity = millis();
   scheduleAutoMove();
-  Serial.printf("[power] battery %s\n", power.present() ? "found" : "not found (USB power or divider not fitted)");
   Serial.printf("EMOBOX ready as \"%s\" (free memory %u bytes)\n", S.name, (unsigned)ESP.getFreeHeap());
 }
 
@@ -360,17 +355,24 @@ void loop() {
 
   motion.update();
   if (mode == MODE_DANCE && !motion.busy()) setMode(MODE_PET);
-  power.update(motion.busy());
   uint32_t t = millis();
   if (t - lastTick >= 1000) {                 // once-per-second jobs
     lastTick = t;
     if (mode == MODE_PET) petBehaviour();
     if (mode == MODE_PLAY && t - lastGame > 60000) setMode(MODE_PET);   // game over after 1 min
-    checkSleepAndBattery();
+    checkSleep();
   }
   updateLed();
 
   uint32_t now = millis();
   if (ble.connected() && now - lastStateSent > 5000) sendState();
-  if (now - lastFrame >= FRAME_MS) { lastFrame = now; drawFrame(); }
+  uint32_t frameMs = screenBuffered ? FRAME_MS : 120;   // slower when drawing directly (less flicker)
+  if (now - lastFrame >= frameMs) { lastFrame = now; drawFrame(); }
+
+  static uint32_t lastAlive = 0;               // heartbeat in Serial Monitor
+  if (now - lastAlive > 10000) {
+    lastAlive = now;
+    Serial.printf("[alive] mode=%s mood=%s phone=%s free=%u\n", MODE_NAMES[mode], MOOD_NAMES[eyes.mood()],
+                  ble.connected() ? "connected" : "waiting", (unsigned)ESP.getFreeHeap());
+  }
 }

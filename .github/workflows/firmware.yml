@@ -1,0 +1,45 @@
+# Compiles the EMOBOX robot firmware for the ESP32-C3 with the real Espressif compiler,
+# on both ESP32 core 3.x and 4.x, so a broken change is caught before you upload it.
+# The ready-to-flash .bin files appear under "Artifacts" of each run.
+name: Build EMOBOX firmware
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['EMOBOX_Firmware/**', 'EMOBOX_DisplayTest/**', '.github/workflows/firmware.yml']
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        core: ['3.3.13', '4.0.0']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 core ${{ matrix.core }} and libraries
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@${{ matrix.core }}
+          arduino-cli lib install "NimBLE-Arduino" "GFX Library for Arduino" "ESP32Servo" "ArduinoJson"
+          arduino-cli lib list
+
+      - name: Compile EMOBOX firmware
+        run: |
+          arduino-cli compile --fqbn esp32:esp32:esp32c3:CDCOnBoot=cdc --warnings default \
+            --output-dir out/EMOBOX_Firmware EMOBOX_Firmware
+
+      - name: Compile display test
+        run: |
+          arduino-cli compile --fqbn esp32:esp32:esp32c3:CDCOnBoot=cdc \
+            --output-dir out/EMOBOX_DisplayTest EMOBOX_DisplayTest
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EMOBOX-firmware-core-${{ matrix.core }}
+          path: out/**/*.bin

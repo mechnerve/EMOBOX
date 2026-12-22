@@ -4,7 +4,7 @@
 // ============================================================================
 #pragma once
 
-#define FW_VERSION "1.1.0"
+#define FW_VERSION "1.3.0"
 
 // ---------------- Pins (ESP32-C3 Super Mini) --------------------------------
 // Display: 1.28" round GC9A01, 7 pins: VCC GND SCL SDA DC CS RST
@@ -20,7 +20,6 @@
 #define PIN_ANKLE_L  20
 #define PIN_ANKLE_R  21     // note: may twitch for a moment at power-on (boot log pin)
 
-#define PIN_BATT      3     // battery + through 100k / 100k divider -> GPIO3
 #define PIN_LED       8     // built-in blue LED on the Super Mini board
 #define LED_ACTIVE_LOW 1    // built-in LED lights when the pin is LOW
 #define TFT_SPI_HZ    27000000   // 27 MHz: safe with jumper wires
@@ -37,11 +36,11 @@
 // Order: hip L, hip R, ankle L, ankle R
 static const int8_t SERVO_DIR[4] = { 1, 1, 1, 1 };
 
+// 1 = use the legs. Set 0 to test the face + app with the servos unplugged.
+#define ENABLE_SERVOS 1
+
 // ---------------- Battery ---------------------------------------------------
-#define BATTERY_SENSE  1      // 1 = read battery on GPIO3. Set 0 if the divider is not fitted.
-#define BATT_DIVIDER   2.0f   // 100k / 100k divider
-#define BATT_LOW_PCT   10     // sleepy eyes below this
-#define BATT_EMPTY_PCT 4      // goes to sleep below this (once; any app command wakes it)
+// (battery monitoring removed for now - GPIO3 is not used)
 
 // ---------------- Bluetooth (must match the phone app) ----------------------
 #define BLE_SERVICE_UUID "6e7b0001-5d1e-4c6a-9a43-454d4f424f58"

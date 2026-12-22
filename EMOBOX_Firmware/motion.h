@@ -16,7 +16,19 @@ class Motion {
     ESP32PWM::allocateTimer(0);
     ESP32PWM::allocateTimer(1);
     for (int i = 0; i < 4; i++) s_[i].setPeriodHertz(50);
-    home(true);
+    // Start the servos ONE AT A TIME: all four jumping at once can pull the
+    // supply down and reset the board. Then let them rest.
+    const int pins[4] = {PIN_HIP_L, PIN_HIP_R, PIN_ANKLE_L, PIN_ANKLE_R};
+    for (int i = 0; i < 4; i++) {
+      s_[i].attach(pins[i], 500, 2400);
+      writeServo(i, 0);
+      delay(250);
+    }
+    attached_ = true;
+    gait_ = G_NONE; queueLen_ = 0;
+    holdPower_ = false;
+    idleSince_ = millis();
+    ready_ = true;
   }
 
   void setTrims(const int8_t* t) { for (int i = 0; i < 4; i++) trim_[i] = t[i]; }
@@ -25,6 +37,7 @@ class Motion {
   // Stand straight. keepPowered=true keeps the servos holding (used while trimming).
   void home(bool keepPowered = false) {
     gait_ = G_NONE; queueLen_ = 0;
+    if (!ready_) return;
     attachAll();
     for (int i = 0; i < 4; i++) writeServo(i, 0);
     idleSince_ = millis();
@@ -35,12 +48,14 @@ class Motion {
 
   // Start a movement: steps = number of cycles. speed 1..3
   void start(Gait g, int steps, uint8_t speed) {
+    if (!ready_) return;
     queueLen_ = 0;
     begin_(g, steps, speed);
   }
 
   // A little dance made of several moves.
   void dance(uint8_t speed) {
+    if (!ready_) return;
     queueLen_ = 0;
     const Gait seq[] = {G_SWING, G_TIPTOE, G_TURN_L, G_SHAKE, G_TURN_R, G_SWING};
     const uint8_t n[] = {3, 2, 2, 2, 2, 3};
@@ -128,7 +143,7 @@ class Motion {
   int      steps_ = 0;
   Gait     gait_ = G_NONE;
   uint8_t  speed_ = 2;
-  bool     attached_ = false, holdPower_ = false;
+  bool     attached_ = false, holdPower_ = false, ready_ = false;
   Gait     queue_[8];
   uint8_t  queueN_[8];
   uint8_t  queueLen_ = 0;
