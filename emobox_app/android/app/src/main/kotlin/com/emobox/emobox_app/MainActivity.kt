@@ -13,6 +13,18 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    override fun onResume() {
+        super.onResume()
+        Updater.appVisible = true
+        Updater.maybeCheck(this)
+    }
+
+    override fun onPause() {
+        Updater.appVisible = false
+        Updater.maybeCheck(this)          // installs a downloaded update once the app is left
+        super.onPause()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -69,6 +81,37 @@ class MainActivity : FlutterActivity() {
                         )
                     } catch (_: Exception) {
                         startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    result.success(true)
+                }
+                // ---- automatic updates ----
+                "updateInfo" -> result.success(
+                    mapOf(
+                        "enabled" to Updater.enabled(this),
+                        "status" to Updater.status(this),
+                        "canInstall" to Updater.canInstall(this),
+                        "build" to Updater.currentBuild(this),
+                        "ready" to Updater.updateReady(this)
+                    )
+                )
+                "setAutoUpdate" -> {
+                    Updater.setEnabled(this, call.arguments as? Boolean ?: true)
+                    result.success(true)
+                }
+                "checkUpdate" -> {
+                    Updater.maybeCheck(this, force = true)
+                    result.success(true)
+                }
+                "installUpdate" -> {
+                    Updater.installNow(this)
+                    result.success(true)
+                }
+                "openInstallPermission" -> {
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        startActivity(
+                            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
                     }
                     result.success(true)
                 }

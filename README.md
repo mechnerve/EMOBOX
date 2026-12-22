@@ -100,6 +100,18 @@ Without the secrets the build still works but uses a temporary key (a warning sh
 - Best: install from a PC with `adb install app-release.apk` (no Play Protect block, no "restricted setting").
 - From WhatsApp / Files: Play Protect may block it because the app reads notifications. See Notes.
 
+### Automatic updates (Android)
+After you install EMOBOX once, new versions install **by themselves**:
+- Every build on GitHub is published as a Release (`releases/latest`).
+- The app checks every 6 hours (from its background service – the app does not need to be open),
+  downloads a newer build and installs it. On Android 12+ no tap is needed.
+- If you are using the app at that moment it waits and shows "Update ready – Install".
+- One time: Settings → App updates → **Allow updates** (lets EMOBOX install its own updates).
+- Needs the permanent signing key (the two secrets above): Android only accepts updates signed
+  with the same key. Some phones (e.g. Xiaomi) may still ask "Update?" once per update.
+
+Direct download of the newest version: `https://github.com/mechnerve/EMOBOX/releases/latest`
+
 ### Option B – on your own PC (Android Studio + Flutter)
 1. Install Flutter (flutter.dev → Get started) and Android Studio.
 2. In a terminal:

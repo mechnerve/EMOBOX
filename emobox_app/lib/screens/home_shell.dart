@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../bot_link.dart';
 import '../theme.dart';
+import '../updates.dart';
 import 'dashboard_tab.dart';
 import 'face_tab.dart';
 import 'move_tab.dart';
@@ -20,10 +21,16 @@ class _HomeShellState extends State<HomeShell> {
   final link = BotLink.instance;
 
   @override
+  void initState() {
+    super.initState();
+    AppUpdates.instance.refresh();
+  }
+
+  @override
   Widget build(BuildContext context) {
     const tabs = [DashboardTab(), FaceTab(), MoveTab(), PlayTab(), SettingsTab()];
     return ListenableBuilder(
-      listenable: link,
+      listenable: Listenable.merge([link, AppUpdates.instance]),
       builder: (context, _) {
         return Scaffold(
           appBar: AppBar(
@@ -85,6 +92,15 @@ class _HomeShellState extends State<HomeShell> {
           await link.disconnect();
           if (d != null) await link.connect(d);
         },
+      );
+    }
+    if (AppUpdates.instance.ready) {
+      return _Banner(
+        color: Emo.green,
+        icon: Icons.system_update,
+        text: 'A new version of EMOBOX is ready.',
+        action: 'Install',
+        onAction: AppUpdates.instance.installNow,
       );
     }
     return const SizedBox(width: double.infinity);

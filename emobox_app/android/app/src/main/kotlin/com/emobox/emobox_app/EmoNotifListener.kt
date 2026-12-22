@@ -27,11 +27,22 @@ class EmoNotifListener : NotificationListenerService() {
     private var lastKey = ""
     private var lastTime = 0L
 
+    private val tick = Handler(Looper.getMainLooper())
+    private val hourly = object : Runnable {
+        override fun run() {
+            Updater.maybeCheck(this@EmoNotifListener)   // only really checks every 6 h
+            tick.postDelayed(this, 60L * 60 * 1000)
+        }
+    }
+
     override fun onListenerConnected() {
         RobotLink.start(this)
+        tick.removeCallbacks(hourly)
+        tick.postDelayed(hourly, 60_000L)
     }
 
     override fun onListenerDisconnected() {
+        tick.removeCallbacks(hourly)
         RobotLink.stop()
     }
 

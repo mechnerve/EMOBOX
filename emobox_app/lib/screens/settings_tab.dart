@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../bot_link.dart';
 import '../notif_forwarder.dart';
 import '../theme.dart';
+import '../updates.dart';
 import 'alerts_page.dart';
 
 const appVersion = '2.0.0';
@@ -14,8 +15,29 @@ class SettingsTab extends StatefulWidget {
   State<SettingsTab> createState() => _SettingsTabState();
 }
 
-class _SettingsTabState extends State<SettingsTab> {
+class _SettingsTabState extends State<SettingsTab> with WidgetsBindingObserver {
   final link = BotLink.instance;
+  final upd = AppUpdates.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    upd.refresh();
+    upd.watch(true);
+  }
+
+  @override
+  void dispose() {
+    upd.watch(false);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed) upd.refresh();   // back from the install-permission screen
+  }
   List<double>? trims; // while calibrating
   bool trimDirty = false;
 
@@ -70,7 +92,7 @@ class _SettingsTabState extends State<SettingsTab> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([link, NotifForwarder.instance]),
+      listenable: Listenable.merge([link, NotifForwarder.instance, AppUpdates.instance]),
       builder: (context, _) {
         final c = link.cfg;
         final sleep = (c['sleep'] as num?)?.toInt() ?? 10;
@@ -202,10 +224,59 @@ class _SettingsTabState extends State<SettingsTab> {
                 ]),
               ]),
             ),
+            if (upd.supported) ...[
+              const SectionTitle('App updates'),
+              GlowCard(
+                glow: upd.ready ? Emo.green : null,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    secondary: const Icon(Icons.system_update),
+                    title: const Text('Update automatically'),
+                    subtitle: const Text('Checks every 6 hours and installs new versions by itself',
+                        style: TextStyle(color: Emo.muted)),
+                    value: upd.enabled,
+                    onChanged: upd.setEnabled,
+                  ),
+                  Text(upd.status.isEmpty ? '–' : upd.status, style: const TextStyle(color: Emo.muted, fontSize: 13)),
+                  const SizedBox(height: 12),
+                  if (!upd.canInstall) ...[
+                    const Text('One time: allow EMOBOX to install its own updates.',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    FilledButton.icon(
+                      icon: const Icon(Icons.verified_user_outlined, size: 18),
+                      label: const Text('Allow updates'),
+                      onPressed: upd.allowInstalls,
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  Row(children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: const Text('Check now'),
+                        onPressed: upd.checkNow,
+                      ),
+                    ),
+                    if (upd.ready) ...[
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FilledButton.icon(
+                          icon: const Icon(Icons.download_done, size: 18),
+                          label: const Text('Install'),
+                          onPressed: upd.installNow,
+                        ),
+                      ),
+                    ],
+                  ]),
+                ]),
+              ),
+            ],
             const SectionTitle('About'),
             _Group(children: [
               _info(Icons.memory, 'Robot firmware', link.firmware.isEmpty ? '–' : link.firmware),
-              _info(Icons.phone_android, 'App version', appVersion),
+              _info(Icons.phone_android, 'App version', upd.build > 0 ? '$appVersion (build ${upd.build})' : appVersion),
               _info(Icons.bluetooth, 'Robot address', link.device?.remoteId.str ?? '–'),
               _info(Icons.timer_outlined, 'Robot on for', _uptime((link.state['up'] as num?)?.toInt())),
             ]),
