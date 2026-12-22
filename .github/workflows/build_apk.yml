@@ -8,6 +8,9 @@ on:
   push:
     paths: ['emobox_app/**', '.github/workflows/build_apk.yml']
 
+permissions:
+  contents: write      # lets the build publish the APK as a release
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -77,3 +80,15 @@ jobs:
         with:
           name: EMOBOX-app
           path: build_app/build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Publish the APK as a download link (GitHub Release)
+        if: github.ref == 'refs/heads/main'
+        run: |
+          cp build_app/build/app/outputs/flutter-apk/app-release.apk EMOBOX-2.0.0.apk
+          TAG="app-2.0.0-build-${{ github.run_number }}"
+          NOTE="EMOBOX app 2.0.0 (build ${{ github.run_number }}). Tap EMOBOX-2.0.0.apk below to download."
+          if [ -z "${{ secrets.EMOBOX_KEYSTORE_B64 }}" ]; then NOTE="$NOTE Signed with a temporary key (signing secrets not set yet)."; fi
+          gh release create "$TAG" EMOBOX-2.0.0.apk --title "EMOBOX app 2.0.0 (build ${{ github.run_number }})" --notes "$NOTE" --latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+
