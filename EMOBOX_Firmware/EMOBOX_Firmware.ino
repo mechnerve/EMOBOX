@@ -45,6 +45,7 @@ uint32_t saveDue = 0;          // settings are written to flash shortly after th
 bool     stateDirty = false;   // send a state update soon (batched, max ~8 per second)
 uint32_t notifSeq = 0;         // changes whenever a new notification arrives
 uint16_t frames = 0;           // for the frames-per-second figure in Serial Monitor
+uint32_t holdUntil = 0;        // "hold to walk": stops by itself if the app stops repeating
 // forward declarations (Arduino IDE would add most of these, but default arguments need them)
 void setMode(Mode m);
 void sendState();
@@ -180,15 +181,20 @@ void handleCommand(const char* msg) {
   else if (!strcmp(c, "move")) {
     const char* v = d["v"] | "stop";
     int n = d["n"] | 4;
-    if      (!strcmp(v, "fwd"))    motion.start(G_WALK_F, n, S.walkSpeed);
-    else if (!strcmp(v, "back"))   motion.start(G_WALK_B, n, S.walkSpeed);
-    else if (!strcmp(v, "left"))   motion.start(G_TURN_L, n, S.walkSpeed);
-    else if (!strcmp(v, "right"))  motion.start(G_TURN_R, n, S.walkSpeed);
+    bool hold = d["hold"] | false;
+    Gait g = !strcmp(v, "fwd") ? G_WALK_F : !strcmp(v, "back") ? G_WALK_B :
+             !strcmp(v, "left") ? G_TURN_L : !strcmp(v, "right") ? G_TURN_R : G_NONE;
+    if (g != G_NONE && hold) {
+      // finger still on the button: keep going (a repeat does not restart the step)
+      holdUntil = millis() + 4000;
+      if (motion.gait() != g) motion.start(g, n, S.walkSpeed);
+    }
+    else if (g != G_NONE)          { holdUntil = 0; motion.start(g, n, S.walkSpeed); }
     else if (!strcmp(v, "swing"))  motion.start(G_SWING, n, S.walkSpeed);
     else if (!strcmp(v, "tiptoe")) motion.start(G_TIPTOE, n, S.walkSpeed);
     else if (!strcmp(v, "shake"))  motion.start(G_SHAKE, n, S.walkSpeed);
     else if (!strcmp(v, "dance"))  { eyes.setMood(M_EXCITED, 8000); motion.dance(S.walkSpeed); }
-    else                           motion.stop();
+    else                           { holdUntil = 0; motion.stop(); }
   }
 
   else if (!strcmp(c, "time")) {
@@ -400,6 +406,9 @@ void loop() {
   }
   if (ble.takeJustDisconnected()) Serial.printf("[BLE] phone disconnected (%u left)\n", ble.links());
 
+  if (holdUntil && (int32_t)(millis() - holdUntil) >= 0) {   // app went quiet mid-walk: stop safely
+    holdUntil = 0; motion.stop(); Serial.println("[move] hold timed out - stopped");
+  }
   motion.update();
   if (mode == MODE_DANCE && !motion.busy()) setMode(MODE_PET);
   uint32_t t = millis();

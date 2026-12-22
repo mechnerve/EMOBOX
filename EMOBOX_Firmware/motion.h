@@ -73,6 +73,7 @@ class Motion {
     begin_(seq[0], n[0], speed);
   }
 
+  Gait gait() const { return gait_; }
   bool busy() const { return gait_ != G_NONE || !settled(); }
   bool walking() const { return gait_ != G_NONE; }
 

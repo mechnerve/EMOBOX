@@ -18,6 +18,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
       - uses: subosito/flutter-action@v2
         with:
@@ -54,9 +55,15 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings lib
 
-      - name: Build APK
+      - name: Build APK (retries if a package server is busy)
         working-directory: build_app
-        run: flutter build apk --release --build-name 2.0.0 --build-number ${{ github.run_number }}
+        run: |
+          for attempt in 1 2 3; do
+            if flutter build apk --release --build-name 2.0.0 --build-number ${{ github.run_number }}; then exit 0; fi
+            echo "::warning::Build attempt $attempt failed - retrying in 60 s (package servers sometimes rate-limit)"
+            sleep 60
+          done
+          exit 1
 
       - uses: actions/upload-artifact@v4
         with:

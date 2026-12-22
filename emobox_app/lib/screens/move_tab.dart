@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -101,17 +103,32 @@ class _HoldButton extends StatefulWidget {
 
 class _HoldButtonState extends State<_HoldButton> {
   bool down = false;
+  Timer? _keepAlive;
+
+  // While the finger is down the app repeats "keep walking" every 1.5 s.
+  // If the robot stops hearing it (phone out of range, app closed) it stops by itself.
+  void _send() => BotLink.instance.send({'c': 'move', 'v': widget.move, 'n': 30, 'hold': true});
 
   void _start() {
     setState(() => down = true);
     HapticFeedback.lightImpact();
-    BotLink.instance.move(widget.move, steps: 30); // keeps going while held
+    _send();
+    _keepAlive?.cancel();
+    _keepAlive = Timer.periodic(const Duration(milliseconds: 1500), (_) => _send());
   }
 
   void _end() {
+    _keepAlive?.cancel();
     if (!down) return;
     setState(() => down = false);
     BotLink.instance.move('stop');
+  }
+
+  @override
+  void dispose() {
+    _keepAlive?.cancel();
+    if (down) BotLink.instance.move('stop');
+    super.dispose();
   }
 
   @override

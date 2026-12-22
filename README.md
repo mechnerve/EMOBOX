@@ -1,11 +1,15 @@
-# EMOBOX – firmware + phone app
+# EMOBOX – firmware 2.0 + phone app 2.0
 
 ```
-emobox_code/
+EMOBOX/
 ├── EMOBOX_Firmware/      ← open EMOBOX_Firmware.ino in Arduino IDE
+├── EMOBOX_DisplayTest/   ← quick display-only test sketch
 ├── emobox_app/           ← Flutter phone app (Android + iPhone)
-└── .github/workflows/    ← optional: builds the .apk for you on GitHub
+└── .github/workflows/    ← GitHub builds: the app (.apk) and a real ESP32 compile check
 ```
+
+Every push is compiled on GitHub: the firmware with the real Espressif compiler on
+ESP32 core 3.3.13 **and** 4.0.0, the app with `flutter analyze` + a release build.
 
 ---
 
@@ -73,12 +77,28 @@ emobox_code/
 
 ## 3. Get the app on your phone
 
-### Option A – easiest: let GitHub build the APK (works from any computer)
-1. Make a free GitHub account and create a new **private** repository.
-2. Upload the **contents** of this `emobox_code` folder, including the hidden `.github` folder. If the web uploader skips `.github`, use GitHub Desktop.
-3. Open the **Actions** tab → **Build EMOBOX APK** → **Run workflow**.
-4. After about 8 minutes, open the finished run and download **EMOBOX-app** from Artifacts. It is a zip with `app-release.apk` inside.
-5. Copy the APK to your phone and open it. Allow "install unknown apps" when asked.
+### Option A – easiest: let GitHub build the APK
+1. In the repository open **Actions** → **Build EMOBOX APK** → **Run workflow** (it also runs by itself after every change).
+2. After about 8 minutes open the finished run and download **EMOBOX-app** from Artifacts (a zip with `app-release.apk`).
+3. Install it (see "Installing" below).
+
+### One-time: the permanent signing key
+The app is signed with a permanent EMOBOX key so every new version installs over the old one
+and Android sees the same, trusted developer each time. **The key is never stored in this
+repository** (it is public). It lives in two GitHub secrets:
+
+1. Repository → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**.
+2. Name `EMOBOX_KEYSTORE_B64` – value: the whole text of `keystore_base64.txt`.
+3. Name `EMOBOX_KEY_PASSWORD` – value: the password from `password.txt`.
+4. Keep both files somewhere safe (not in the repo). If they are lost, future updates must be
+   installed fresh.
+
+Without the secrets the build still works but uses a temporary key (a warning shows in the build log).
+
+### Installing
+- Switching from an older EMOBOX build to the signed one: **uninstall the old app once** first (different key).
+- Best: install from a PC with `adb install app-release.apk` (no Play Protect block, no "restricted setting").
+- From WhatsApp / Files: Play Protect may block it because the app reads notifications. See Notes.
 
 ### Option B – on your own PC (Android Studio + Flutter)
 1. Install Flutter (flutter.dev → Get started) and Android Studio.
@@ -116,24 +136,27 @@ On iPhone everything works except forwarding notifications, which Apple doesn't 
 
 ## 4. Using the app
 
-1. Switch the robot on. The LED blinks.
-2. Open the app and tap **Connect**. Next time it reconnects by itself.
+1. Switch the robot on. The blue LED blinks while it waits for the phone.
+2. Open the app – it finds your robot and connects. Next time it reconnects by itself.
+   If the robot goes out of reach, the app shows "Reconnecting…" and comes back on its own.
 
 | Tab | What it does |
 |---|---|
-| **Face** | 8 moods, eye colour (presets or any colour), eye size, brightness, and a drag pad to make it look around |
-| **Modes** | Pet / Clock / Dance / Sleep, walking pad (forward, back, turn), tricks (swing, tiptoe, shake, dance) |
-| **Play** | Rock-paper-scissors against the robot with a score, plus quick reactions |
-| **Alerts** | Show phone notifications on the robot's face, pick which apps, how long each shows, test button |
-| **Settings** | Name, sleep timer, idle animations, move-by-itself, walking speed, servo calibration, battery and firmware info, restart, factory reset |
+| **Home** | Live preview of the robot's face, mode (Pet / Clock / Dance / Sleep), quick moods, notification status |
+| **Face** | 8 moods, eye colour (presets + colour slider), eye size, brightness, drag pad to make it look around – all live |
+| **Move** | Hold an arrow to walk, let go to stop; tricks (swing, tiptoe, shake, dance); speed |
+| **Play** | Rock-paper-scissors with a score, quick reactions |
+| **Settings** | Name, sleep timer, lively eyes, move-by-itself, notifications, leg calibration (live, with Save/Undo), robot info, restart, forget, factory reset |
 
-All settings are saved **on the robot**, so they stay after power-off.
+All robot settings are saved **on the robot** (written to flash 1.5 s after the last change).
+
+Safety: while you hold an arrow the app repeats "keep walking" every 1.5 s. If the robot stops
+hearing it (phone out of range, app closed) it stops by itself after 4 s.
 
 **Notifications (Android) – work even when the app is closed:**
 1. Connect to the robot once from the app (this saves which robot is yours).
-2. Alerts tab → **Open settings** → switch on EMOBOX → come back.
-3. Turn on **Forward**, tick the apps you want.
-4. Tap **Battery settings** → Allow / No restrictions.
+2. Settings → **Phone notifications** → follow the 3 steps (allow access, turn on, background).
+3. Tick the apps you want and tap **Send a test notification**.
 5. On Xiaomi/Redmi/Realme/Oppo/Vivo/iQOO phones, also switch on **Autostart** for EMOBOX.
    It's under Settings → Apps → EMOBOX.
 
@@ -187,6 +210,22 @@ Every message is one JSON object, up to about 240 bytes.
   - If anything fails to build, send me the error text and I'll fix it.
 
 ---
+
+## Version 2.0 – what changed
+**Firmware 2.0**
+- Smoother face: only the band of rows around the eyes is sent to the screen each frame (about
+  2.4x faster), eased blinks, mood changes hidden behind a blink, springy eye movement. Clock,
+  notification and game screens are drawn once and only redrawn when they change.
+- Bluetooth: every command gets a receipt (`{"t":"ack","id":..}`), advertising restarts itself if
+  it ever stops, state updates are batched.
+- Walking: every servo is speed-limited (no jerks), moves fade in and out, calibration glides,
+  legs glide back to standing; hold-to-walk with automatic safety stop.
+- Settings are written to flash shortly after the last change instead of on every slider step.
+
+**App 2.0**
+- New dark design with the robot's glowing face as a live preview; new tabs and layout.
+- Auto-reconnect, command receipts with a clear warning if the robot stops answering, smooth sliders.
+- Privacy explanation before asking for notification access; permanent signing key; app icon.
 
 ## Firmware 1.1.0 – what changed
 - **Fixed the robot looking frozen and ignoring the app.** With no battery reading on GPIO 3 (USB power, or the divider not soldered), the robot thought its battery was empty. It put itself to sleep right after every command. Now a battery only counts when the readings are steady and in the normal Li-ion range. An empty battery puts the robot to sleep only once; if you wake it from the app, it stays awake.
