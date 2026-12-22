@@ -1,6 +1,11 @@
 // ============================================================================
 //  EMOBOX - legs: 4 servos (2 hips that twist, 2 ankles that tilt)
-//  Gaits use sine-wave oscillators (same idea as the open-source Otto robot).
+//
+//  Gaits are sine-wave oscillators (the idea used by the open-source Otto robot),
+//  made gentle for a small robot:
+//   * every servo moves at a capped speed, so nothing ever jumps or jerks
+//   * each move fades in over the first half step and out over the last
+//   * after moving, the legs glide back to standing, then the servos rest
 // ============================================================================
 #pragma once
 #include <Arduino.h>
@@ -15,38 +20,43 @@ class Motion {
     setTrims(trims);
     ESP32PWM::allocateTimer(0);
     ESP32PWM::allocateTimer(1);
-    for (int i = 0; i < 4; i++) s_[i].setPeriodHertz(50);
-    // Start the servos ONE AT A TIME: all four jumping at once can pull the
-    // supply down and reset the board. Then let them rest.
-    const int pins[4] = {PIN_HIP_L, PIN_HIP_R, PIN_ANKLE_L, PIN_ANKLE_R};
+    for (int i = 0; i < 4; i++) { s_[i].setPeriodHertz(50); pos_[i] = 0; tgt_[i] = 0; }
+    // Power the servos ONE AT A TIME: four starting together can pull the
+    // supply down and reset the board.
     for (int i = 0; i < 4; i++) {
-      s_[i].attach(pins[i], 500, 2400);
-      writeServo(i, 0);
+      s_[i].attach(PINS[i], 500, 2400);
+      out(i);
       delay(250);
     }
     attached_ = true;
-    gait_ = G_NONE; queueLen_ = 0;
-    holdPower_ = false;
-    idleSince_ = millis();
     ready_ = true;
+    idleSince_ = millis();
+    lastUpdate_ = millis();
   }
 
-  void setTrims(const int8_t* t) { for (int i = 0; i < 4; i++) trim_[i] = t[i]; }
-  void setTrim(int i, int v) { if (i >= 0 && i < 4) { trim_[i] = constrain(v, -30, 30); home(true); } }
+  void setTrims(const int8_t* t) { for (int i = 0; i < 4; i++) trimT_[i] = trim_[i] = constrain(t[i], -30, 30); }
 
-  // Stand straight. keepPowered=true keeps the servos holding (used while trimming).
+  // Live calibration: the leg glides to the new trim and holds there.
+  void setTrim(int i, int v) {
+    if (i < 0 || i > 3) return;
+    trimT_[i] = constrain(v, -30, 30);      // the output glides there in update()
+    home(true);
+  }
+
+  // Stand straight. keepPowered = keep holding (used while calibrating).
   void home(bool keepPowered = false) {
     gait_ = G_NONE; queueLen_ = 0;
     if (!ready_) return;
     attachAll();
-    for (int i = 0; i < 4; i++) writeServo(i, 0);
+    for (int i = 0; i < 4; i++) tgt_[i] = 0;
+    rate_ = RATE_SOFT;
     idleSince_ = millis();
     holdPower_ = keepPowered;
   }
 
   void stop() { home(); }
 
-  // Start a movement: steps = number of cycles. speed 1..3
+  // Start a movement: steps = number of cycles, speed 1..3
   void start(Gait g, int steps, uint8_t speed) {
     if (!ready_) return;
     queueLen_ = 0;
@@ -60,42 +70,77 @@ class Motion {
     const Gait seq[] = {G_SWING, G_TIPTOE, G_TURN_L, G_SHAKE, G_TURN_R, G_SWING};
     const uint8_t n[] = {3, 2, 2, 2, 2, 3};
     for (int i = 1; i < 6; i++) { queue_[queueLen_] = seq[i]; queueN_[queueLen_] = n[i]; queueLen_++; }
-    speed_ = speed;
     begin_(seq[0], n[0], speed);
   }
 
-  bool busy() const { return gait_ != G_NONE; }
+  bool busy() const { return gait_ != G_NONE || !settled(); }
+  bool walking() const { return gait_ != G_NONE; }
 
+  // Call as often as possible (every loop).
   void update() {
     uint32_t now = millis();
-    if (gait_ == G_NONE) {
-      // let the servos rest (no buzzing, saves battery) a moment after the last move
-      if (!holdPower_ && attached_ && now - idleSince_ > 1500) detachAll();
-      return;
-    }
-    float t = float(now - t0_) / float(T_);
-    if (t >= steps_) {
-      if (queueLen_ > 0) {
-        Gait g = queue_[0]; uint8_t n = queueN_[0];
-        for (int i = 1; i < queueLen_; i++) { queue_[i - 1] = queue_[i]; queueN_[i - 1] = queueN_[i]; }
-        queueLen_--;
-        begin_(g, n, speed_);
-      } else {
-        home();
+    float dt = (now - lastUpdate_) / 1000.0f;
+    lastUpdate_ = now;
+    if (!ready_) return;
+    if (dt > 0.1f) dt = 0.1f;
+
+    if (gait_ != G_NONE) {
+      float t = float(now - t0_) / float(T_);          // cycles since start
+      if (t >= steps_) {
+        if (queueLen_ > 0) {
+          Gait g = queue_[0]; uint8_t n = queueN_[0];
+          for (int i = 1; i < queueLen_; i++) { queue_[i - 1] = queue_[i]; queueN_[i - 1] = queueN_[i]; }
+          queueLen_--;
+          begin_(g, n, speed_);
+          t = 0;
+        } else {
+          home();
+        }
       }
-      return;
+      if (gait_ != G_NONE) {
+        // fade in over the first half cycle, out over the last half cycle
+        float env = min(1.0f, min(t / 0.5f, (steps_ - t) / 0.5f));
+        env = env * env * (3 - 2 * env);               // smoothstep
+        float ph = t * TWO_PI;
+        for (int i = 0; i < 4; i++) tgt_[i] = env * (O_[i] + A_[i] * sinf(ph + P_[i]));
+      }
     }
-    float ph = t * TWO_PI;
-    for (int i = 0; i < 4; i++) writeServo(i, O_[i] + A_[i] * sinf(ph + P_[i]));
+
+    if (!attached_) return;
+    // move every output towards its target at a capped speed
+    float step = rate_ * dt;
+    float tstep = RATE_SOFT * dt;
+    for (int i = 0; i < 4; i++) {
+      float d = tgt_[i] - pos_[i];
+      pos_[i] += constrain(d, -step, step);
+      trim_[i] += constrain(trimT_[i] - trim_[i], -tstep, tstep);
+      out(i);
+    }
+
+    if (gait_ == G_NONE && settled()) {
+      // let the servos rest (no buzzing, saves power) a moment after the last move
+      if (!holdPower_ && now - idleSince_ > 1500) detachAll();
+    } else {
+      idleSince_ = now;
+    }
   }
 
  private:
+  static constexpr int PINS[4] = {PIN_HIP_L, PIN_HIP_R, PIN_ANKLE_L, PIN_ANKLE_R};
+  static constexpr float RATE_GAIT = 420.0f;   // deg/s while walking
+  static constexpr float RATE_SOFT = 140.0f;   // deg/s when standing up / calibrating
+
+  bool settled() const {
+    for (int i = 0; i < 4; i++) if (fabsf(tgt_[i] - pos_[i]) > 0.5f || fabsf(trimT_[i] - trim_[i]) > 0.5f) return false;
+    return true;
+  }
+
   void begin_(Gait g, int steps, uint8_t speed) {
     attachAll();
     holdPower_ = false;
-    speed_ = speed;
+    speed_ = constrain(speed, 1, 3);
     static const uint16_t periods[] = {1600, 1600, 1200, 900};
-    T_ = periods[constrain(speed, 1, 3)];
+    T_ = periods[speed_];
     steps_ = max(1, steps);
     const float D = PI / 180.0f;
     for (int i = 0; i < 4; i++) { A_[i] = 0; O_[i] = 0; P_[i] = 0; }
@@ -111,23 +156,25 @@ class Motion {
       }
       case G_SWING:  A_[2] = 20; A_[3] = 20; O_[2] = 10; O_[3] = -10; break;
       case G_TIPTOE: A_[2] = 20; A_[3] = 20; O_[2] = 20; O_[3] = -20; P_[2] = -90 * D; P_[3] = 90 * D; T_ = T_ * 2 / 3; break;
-      case G_SHAKE:  A_[0] = 25; A_[1] = 25; P_[1] = 180 * D; T_ = 500; break;
+      case G_SHAKE:  A_[0] = 25; A_[1] = 25; P_[1] = 180 * D; T_ = 600; break;
       default: home(); return;
     }
+    rate_ = RATE_GAIT;
     gait_ = g;
     t0_ = millis();
   }
 
-  void writeServo(int i, float offsetDeg) {
-    int a = 90 + trim_[i] + (int)(SERVO_DIR[i] * offsetDeg);
+  void out(int i) {
+    int a = 90 + (int)lroundf(trim_[i] + SERVO_DIR[i] * pos_[i]);
     s_[i].write(constrain(a, 10, 170));
   }
 
   void attachAll() {
     if (attached_) return;
-    const int pins[4] = {PIN_HIP_L, PIN_HIP_R, PIN_ANKLE_L, PIN_ANKLE_R};
-    for (int i = 0; i < 4; i++) s_[i].attach(pins[i], 500, 2400);
+    for (int i = 0; i < 4; i++) s_[i].attach(PINS[i], 500, 2400);
     attached_ = true;
+    // the servos stayed where they were while unpowered, so continuing from
+    // the last position does not make them jump
   }
 
   void detachAll() {
@@ -137,9 +184,11 @@ class Motion {
   }
 
   Servo    s_[4];
-  int8_t   trim_[4] = {0, 0, 0, 0};
-  float    A_[4], O_[4], P_[4];
-  uint32_t T_ = 1200, t0_ = 0, idleSince_ = 0;
+  float    trim_[4] = {0, 0, 0, 0}, trimT_[4] = {0, 0, 0, 0};   // current / wanted trim
+  float    A_[4] = {0}, O_[4] = {0}, P_[4] = {0};
+  float    pos_[4] = {0}, tgt_[4] = {0};          // degrees from straight
+  float    rate_ = RATE_SOFT;
+  uint32_t T_ = 1200, t0_ = 0, idleSince_ = 0, lastUpdate_ = 0;
   int      steps_ = 0;
   Gait     gait_ = G_NONE;
   uint8_t  speed_ = 2;

@@ -4,7 +4,7 @@
 // ============================================================================
 #pragma once
 
-#define FW_VERSION "1.3.0"
+#define FW_VERSION "2.0.0"
 
 // ---------------- Pins (ESP32-C3 Super Mini) --------------------------------
 // Display: 1.28" round GC9A01, 7 pins: VCC GND SCL SDA DC CS RST
@@ -50,4 +50,4 @@ static const int8_t SERVO_DIR[4] = { 1, 1, 1, 1 };
 // ---------------- Display ---------------------------------------------------
 #define SCREEN_W 240
 #define SCREEN_H 240
-#define FRAME_MS 40           // 25 frames per second (one full-screen update takes ~34 ms)
+#define FRAME_MS 30           // up to 33 frames per second (only the eye area is sent each frame)

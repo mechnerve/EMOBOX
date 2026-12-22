@@ -1,5 +1,5 @@
 // ============================================================================
-//  EMOBOX firmware  v1.2.0  (battery monitoring removed for now)
+//  EMOBOX firmware  v2.0.0
 //  ESP32-C3 Super Mini + 1.28" GC9A01 round display + 4 x MG90S + 18650
 //
 //  Arduino IDE setup (see README):
@@ -41,6 +41,10 @@ static const char* const MODE_NAMES[] = {"pet", "clock", "sleep", "dance", "play
 Mode mode = MODE_PET, modeBeforeSleep = MODE_PET;
 
 uint32_t lastActivity = 0, lastFrame = 0, lastStateSent = 0, nextAutoMove = 0, lastGame = 0, lastTick = 0;
+uint32_t saveDue = 0;          // settings are written to flash shortly after the last change
+bool     stateDirty = false;   // send a state update soon (batched, max ~8 per second)
+uint32_t notifSeq = 0;         // changes whenever a new notification arrives
+uint16_t frames = 0;           // for the frames-per-second figure in Serial Monitor
 // forward declarations (Arduino IDE would add most of these, but default arguments need them)
 void setMode(Mode m);
 void sendState();
@@ -102,7 +106,8 @@ void sendState() {
   d["bat"] = -1;                              // battery monitoring not fitted yet
   d["mode"] = MODE_NAMES[mode];
   d["mood"] = MOOD_NAMES[eyes.mood()];
-  d["move"] = motion.busy();
+  d["move"] = motion.walking();
+  d["up"] = millis() / 1000;
   d["fw"] = FW_VERSION;
   char buf[Link::MAX_MSG];
   serializeJson(d, buf, sizeof(buf));
@@ -195,6 +200,7 @@ void handleCommand(const char* msg) {
 
   else if (!strcmp(c, "notify")) {
     if (S.notifOn) {
+      notifSeq++;
       strlcpy(nApp, d["app"] | "", sizeof(nApp));
       strlcpy(nTitle, d["title"] | "", sizeof(nTitle));
       strlcpy(nMsg, d["msg"] | "", sizeof(nMsg));
@@ -238,11 +244,16 @@ void handleCommand(const char* msg) {
     if (d["save"] | false) { saveCfg = true; motion.stop(); }
   }
 
-  else if (!strcmp(c, "restart")) { delay(300); ESP.restart(); }
-  else if (!strcmp(c, "factory")) { store.factoryReset(); delay(300); ESP.restart(); }
+  else if (!strcmp(c, "restart")) { if (saveDue) store.save(S); delay(300); ESP.restart(); }
+  else if (!strcmp(c, "factory")) { saveDue = 0; store.factoryReset(); delay(300); ESP.restart(); }
 
-  if (saveCfg) { store.save(S); sendConfig(); }
-  sendState();
+  if (saveCfg) { saveDue = millis() + 1500; sendConfig(); }   // flash write batched (sliders send many)
+  stateDirty = true;
+  // receipt so the app knows the command arrived
+  if (!d["id"].isNull() && ble.connected()) {
+    char ack[40]; snprintf(ack, sizeof(ack), "{\"t\":\"ack\",\"id\":%lu}", (unsigned long)d["id"].as<uint32_t>());
+    ble.send(ack);
+  }
 }
 
 // ---------------- behaviour while idle (pet mode) ---------------------------
@@ -268,12 +279,38 @@ void checkSleep() {
 }
 
 // ---------------- drawing ---------------------------------------------------
-void drawFrame() {
+// Only what changed is sent to the screen: the face sends just the band of rows
+// around the eyes, and still screens (clock, notification, game) are drawn once
+// and then only when their content changes.
+enum Screen : uint8_t { SCR_NONE, SCR_FACE, SCR_NOTIF, SCR_RPS, SCR_SLEEP, SCR_CLOCK };
+Screen   lastScreen = SCR_NONE;
+uint32_t lastKey = 0;
+int      prevTop = 0, prevBottom = SCREEN_H - 1;
+
+void flushRows(int y0, int y1) {
+  if (!screenBuffered) return;
+  y0 = constrain(y0, 0, SCREEN_H - 1); y1 = constrain(y1, y0, SCREEN_H - 1);
+  panel->drawIndexedBitmap(0, y0, canvas->getFramebuffer() + (size_t)y0 * SCREEN_W,
+                           canvas->getColorIndex(), SCREEN_W, y1 - y0 + 1);
+}
+
+// returns false if nothing needed redrawing
+bool drawFrame() {
   uint32_t now = millis();
-  if (notifUntil && now < notifUntil) { eyes.drawNotification(nApp, nTitle, nMsg, nIcon); }
-  else if (rpsUntil && now < rpsUntil) { eyes.drawRps(rpsBot, rpsRes); }
-  else if (mode == MODE_SLEEP) { eyes.drawSleep(); }
-  else if (mode == MODE_CLOCK) {
+  Screen scr; uint32_t key = 0;
+  if (notifUntil && now < notifUntil)      { scr = SCR_NOTIF; key = notifSeq; }
+  else if (rpsUntil && now < rpsUntil)     { scr = SCR_RPS;   key = rpsUntil; }
+  else if (mode == MODE_SLEEP)             { scr = SCR_SLEEP; key = now / 80; }      // ~12 fps is plenty
+  else if (mode == MODE_CLOCK)             { scr = SCR_CLOCK; key = timeSynced ? (millis() - millisAtSync) / 1000 : 0; }
+  else                                     { scr = SCR_FACE; }
+  bool changed = scr != lastScreen;
+  if (scr != SCR_FACE && !changed && key == lastKey) return false;
+  lastKey = key;
+
+  if (scr == SCR_NOTIF) { eyes.drawNotification(nApp, nTitle, nMsg, nIcon); }
+  else if (scr == SCR_RPS) { eyes.drawRps(rpsBot, rpsRes); }
+  else if (scr == SCR_SLEEP) { eyes.drawSleep(); }
+  else if (scr == SCR_CLOCK) {
     int hh = 0, mm = 0, ss = 0; char date[24] = "";
     if (timeSynced) {
       time_t t = (time_t)(epochAtSync + (millis() - millisAtSync) / 1000 + S.tzMin * 60);
@@ -285,8 +322,18 @@ void drawFrame() {
     }
     eyes.drawClock(hh, mm, ss, date, timeSynced);
   }
-  else { eyes.drawFace(); }
+  else {
+    eyes.drawFace();
+    int top = eyes.bandTop(), bottom = eyes.bandBottom();
+    lastScreen = scr;
+    if (changed) { flushRows(0, SCREEN_H - 1); }
+    else { flushRows(min(top, prevTop), max(bottom, prevBottom)); }   // old + new eye area
+    prevTop = top; prevBottom = bottom;
+    return true;
+  }
+  lastScreen = scr;
   if (screenBuffered) canvas->flush();
+  return true;
 }
 
 void updateLed() {
@@ -361,18 +408,24 @@ void loop() {
     if (mode == MODE_PET) petBehaviour();
     if (mode == MODE_PLAY && t - lastGame > 60000) setMode(MODE_PET);   // game over after 1 min
     checkSleep();
+    ble.maintain();                           // restart advertising if it ever stopped
   }
   updateLed();
 
   uint32_t now = millis();
-  if (ble.connected() && now - lastStateSent > 5000) sendState();
+  if (ble.connected() && (now - lastStateSent > 5000 || (stateDirty && now - lastStateSent > 120))) {
+    stateDirty = false; sendState();
+  }
+  if (saveDue && (int32_t)(now - saveDue) >= 0) { saveDue = 0; store.save(S); Serial.println("[settings] saved"); }
+
   uint32_t frameMs = screenBuffered ? FRAME_MS : 120;   // slower when drawing directly (less flicker)
-  if (now - lastFrame >= frameMs) { lastFrame = now; drawFrame(); }
+  if (now - lastFrame >= frameMs) { lastFrame = now; if (drawFrame()) frames++; }
 
   static uint32_t lastAlive = 0;               // heartbeat in Serial Monitor
   if (now - lastAlive > 10000) {
-    lastAlive = now;
-    Serial.printf("[alive] mode=%s mood=%s phone=%s free=%u\n", MODE_NAMES[mode], MOOD_NAMES[eyes.mood()],
-                  ble.connected() ? "connected" : "waiting", (unsigned)ESP.getFreeHeap());
+    Serial.printf("[alive] mode=%s mood=%s phone=%s fps=%u free=%u\n", MODE_NAMES[mode], MOOD_NAMES[eyes.mood()],
+                  ble.connected() ? "connected" : "waiting", (unsigned)(frames * 1000UL / max(1UL, (unsigned long)(now - lastAlive))),
+                  (unsigned)ESP.getFreeHeap());
+    lastAlive = now; frames = 0;
   }
 }

@@ -76,6 +76,16 @@ class Link : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks 
     xQueueSend(queue_, buf, 0);                 // dropped if the queue is full
   }
 
+  // Called once a second: if advertising ever stopped while there is room for
+  // another phone link, start it again (so the robot never becomes invisible).
+  void maintain() {
+    if (!server_) return;
+    NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+    if (conns_ < MAX_LINKS && !adv->isAdvertising()) {
+      if (NimBLEDevice::startAdvertising()) Serial.println("[BLE] advertising restarted");
+    }
+  }
+
   bool takeJustConnected() { bool j = justConnected_; justConnected_ = false; return j; }
   bool takeJustDisconnected() { bool j = justDisconnected_; justDisconnected_ = false; return j; }
   unsigned links() const { return conns_; }

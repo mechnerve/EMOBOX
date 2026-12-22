@@ -1,6 +1,8 @@
 // ============================================================================
 //  EMOBOX - face renderer for the 240x240 round GC9A01 screen
 //  Draws into an off-screen canvas (no flicker). Moods, blinking, looking around.
+//  Mood changes happen behind a quick blink, eyes move with a soft spring, and
+//  drawFace() reports which rows it touched so only that band is sent to the screen.
 // ============================================================================
 #pragma once
 #include <Arduino.h>
@@ -23,10 +25,17 @@ class Eyes {
   void setSize(uint8_t pct) { size_ = constrain(pct, 60, 130); }
   void setBrightness(uint8_t pct) { bright_ = constrain(pct, 10, 100); }
   void setMood(Mood m, uint32_t holdMs = 0) {
-    mood_ = m;
-    moodUntil_ = holdMs ? millis() + holdMs : 0;
+    uint32_t now = millis();
+    moodUntil_ = holdMs ? now + holdMs : 0;
+    if (m == target()) return;
+    // change mood behind a quick blink: eyes close, swap, open again
+    pending_ = m; hasPending_ = true; swapAt_ = now + 85;
+    if (now - blinkStart_ > 220) blinkStart_ = now;
   }
-  Mood mood() const { return mood_; }
+  Mood mood() const { return target(); }
+  // rows touched by the last drawFace() (inclusive)
+  int bandTop() const { return bandY0_; }
+  int bandBottom() const { return bandY1_; }
   void setIdle(bool on) { idle_ = on; }
   void lookAt(float x, float y) { tx_ = constrain(x, -1.f, 1.f); ty_ = constrain(y, -1.f, 1.f); nextLook_ = millis() + 2500; }
   void blink() { blinkStart_ = millis(); }
@@ -39,7 +48,8 @@ class Eyes {
   // ---- main face ----------------------------------------------------------
   void drawFace() {
     uint32_t now = millis();
-    if (moodUntil_ && now > moodUntil_) { mood_ = M_NEUTRAL; moodUntil_ = 0; }
+    if (moodUntil_ && now > moodUntil_) { moodUntil_ = 0; setMood(M_NEUTRAL); }
+    if (hasPending_ && (int32_t)(now - swapAt_) >= 0) { mood_ = pending_; hasPending_ = false; }
 
     // automatic blinking (sometimes a double blink) and looking around
     if (now > nextBlink_) {
@@ -51,17 +61,19 @@ class Eyes {
       if (random(3) == 0) { tx_ = 0; ty_ = 0; }
       nextLook_ = now + random(1200, 4000);
     }
-    gx_ += (tx_ - gx_) * 0.22f;  gy_ += (ty_ - gy_) * 0.22f;
+    // soft spring: quick glance, small overshoot, settle
+    vx_ = vx_ * 0.55f + (tx_ - gx_) * 0.28f;  vy_ = vy_ * 0.55f + (ty_ - gy_) * 0.28f;
+    gx_ += vx_; gy_ += vy_;
     // tiny random flicks so the eyes never look frozen
     float jx = idle_ ? sinf(now / 730.0f) * 0.09f : 0, jy = idle_ ? sinf(now / 1130.0f) * 0.08f : 0;
     // slow "breathing" of the eye height (about 4 s per breath)
     float breath = 1.0f + sinf(now / 640.0f) * 0.06f;
 
-    float blinkK = 1.0f;                       // 1 open .. 0 closed
+    float blinkK = 1.0f;                       // 1 open .. 0 closed, eased
     uint32_t bt = now - blinkStart_;
-    if (bt < 90) blinkK = 1.0f - bt / 90.0f;
-    else if (bt < 180) blinkK = (bt - 90) / 90.0f;
-    blinkK = max(blinkK, 0.08f);
+    if (bt < 85)       blinkK = 0.5f + 0.5f * cosf(PI * bt / 85.0f);
+    else if (bt < 205) blinkK = 0.5f - 0.5f * cosf(PI * (bt - 85) / 120.0f);
+    blinkK = max(blinkK, 0.06f);
 
     c_->fillScreen(0x0000);
     float s = size_ / 100.0f;
@@ -73,12 +85,19 @@ class Eyes {
     if (mood_ == M_SLEEPY) blinkK = min(blinkK, 0.45f);
 
     uint16_t col = color(rgb_);
+    bandY0_ = SCREEN_H; bandY1_ = 0;
     for (int side = -1; side <= 1; side += 2) {
       int cx = SCREEN_W / 2 + side * (w / 2 + gap / 2) + ox;
       int cy = SCREEN_H / 2 + oy + bounce;
-      if (mood_ == M_LOVE) { drawHeart(cx, cy, int(30 * s), c_->color565(255 * bright_ / 100, 40 * bright_ / 100, 110 * bright_ / 100)); continue; }
+      if (mood_ == M_LOVE) {
+        int hr = int(30 * s);
+        drawHeart(cx, cy, hr, c_->color565(255 * bright_ / 100, 40 * bright_ / 100, 110 * bright_ / 100));
+        markBand(cy - hr - 8, cy + hr + 10);
+        continue;
+      }
       int eh = max(4, int(h * blinkK));
       int x0 = cx - w / 2, y0 = cy - eh / 2;
+      markBand(y0 - 3, y0 + eh + 3);
       c_->fillRoundRect(x0, y0, w, eh, min(r, eh / 2), col);
       // mood "eyelids" are black shapes drawn over the eye
       switch (mood_) {
@@ -192,11 +211,17 @@ class Eyes {
     c_->fillTriangle(cx - r - 1, cy, cx + r + 1, cy, cx, cy + r + 4, col);
   }
 
+  Mood target() const { return hasPending_ ? pending_ : mood_; }
+  void markBand(int a, int b) { bandY0_ = constrain(min(bandY0_, a), 0, SCREEN_H - 1); bandY1_ = constrain(max(bandY1_, b), 0, SCREEN_H - 1); }
+
   Arduino_GFX* c_ = nullptr;
   uint32_t rgb_ = 0x33E0FF;
   uint8_t  size_ = 100, bright_ = 85;
-  Mood     mood_ = M_NEUTRAL;
+  Mood     mood_ = M_NEUTRAL, pending_ = M_NEUTRAL;
+  bool     hasPending_ = false;
+  uint32_t swapAt_ = 0;
+  int      bandY0_ = 0, bandY1_ = SCREEN_H - 1;
   uint32_t moodUntil_ = 0, nextBlink_ = 0, nextLook_ = 0, blinkStart_ = 0;
   bool     idle_ = true;
-  float    gx_ = 0, gy_ = 0, tx_ = 0, ty_ = 0;
+  float    gx_ = 0, gy_ = 0, tx_ = 0, ty_ = 0, vx_ = 0, vy_ = 0;
 };
