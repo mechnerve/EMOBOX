@@ -15,6 +15,9 @@
     <!-- Android 14+: needed to schedule the hourly check "when there is internet" -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Android 12+: lets EMOBOX install its OWN updates without a tap (Android checks
+         it is the same app, signed with the same key). Without it every update waits for a tap. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- hourly update checks keep running after the phone restarts -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- "update ready - tap to install" on phones that need a tap (Android 13+ asks once) -->
