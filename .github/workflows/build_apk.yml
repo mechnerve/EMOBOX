@@ -22,7 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: ver
-        run: echo "version=$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' emobox_app/pubspec.yaml)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "version=$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' emobox_app/pubspec.yaml)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
         with:
