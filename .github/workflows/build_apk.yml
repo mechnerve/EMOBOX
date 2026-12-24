@@ -133,6 +133,11 @@ jobs:
           cp -r emobox_app/android/. build_app/android/
           sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 37/' build_app/android/app/build.gradle.kts
           python3 emobox_app/tools/make_update_test.py build_app
+          # both test builds must carry the same key (like real releases)
+          keytool -genkeypair -keystore build_app/android/app/test.jks -storepass testpass -keypass testpass \
+            -alias emobox -keyalg RSA -keysize 2048 -validity 1000 -dname "CN=EMOBOX update test" -noprompt
+          printf 'storePassword=testpass\nkeyPassword=testpass\nkeyAlias=emobox\nstoreFile=test.jks\n' > build_app/android/key.properties
+          python3 emobox_app/tools/patch_signing.py build_app/android/app/build.gradle.kts
       - name: Build test APKs 1000 and 1001 (same key)
         working-directory: build_app
         run: |

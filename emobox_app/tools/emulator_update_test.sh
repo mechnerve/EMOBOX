@@ -60,8 +60,18 @@ adb install -r emobox-1000.apk > $OUT/install.txt 2>&1 || fail "adb install"
 [ "$(code)" = "1000" ] || fail "build 1000 not installed"
 adb shell appops set $PKG REQUEST_INSTALL_PACKAGES allow       # the one-time "Allow updates" switch
 [ "$API" -ge 33 ] && adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
+if [ "$API" -ge 31 ]; then
+  adb shell pm grant $PKG android.permission.BLUETOOTH_SCAN; adb shell pm grant $PKG android.permission.BLUETOOTH_CONNECT
+else
+  adb shell pm grant $PKG android.permission.ACCESS_FINE_LOCATION
+fi
+dismiss_crash_dialogs() {   # the emulator's own System UI sometimes crashes; close that pop-up
+  tap_text "^(close app|ok|wait)$" >/dev/null 2>&1 || true
+}
+dismiss_crash_dialogs
 adb logcat -c
 
+dismiss_crash_dialogs
 log "open the app"
 adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1
 sleep 8; screencap 1_opened
@@ -73,6 +83,7 @@ grep -q "missing-" $OUT/http.log && fail "downloaded the wrong processor's APK"
 log "update downloaded while the app was open; it must NOT install under the user's finger"
 sleep 5; [ "$(code)" = "1000" ] || fail "installed while the app was on screen"
 
+adb logcat -d -s EMOBOX-update:W | grep -q "could not schedule" && fail "hourly background check could not be scheduled"
 log "leave the app (HOME)"
 adb shell input keyevent KEYCODE_HOME
 if [ "$API" -ge 31 ]; then

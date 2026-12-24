@@ -12,6 +12,8 @@
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
     <!-- automatic updates from the project's GitHub Releases -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 14+: needed to schedule the hourly check "when there is internet" -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- hourly update checks keep running after the phone restarts -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
