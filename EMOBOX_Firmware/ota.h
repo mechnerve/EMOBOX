@@ -65,7 +65,7 @@ class Ota {
     xStreamBufferReset(sb_);
     if (!Update.begin(size)) return fail(Update.errorString());
     total_ = size; crcWant_ = crc; crc_ = 0; written_ = 0; rxOff_ = 0; lastAck_ = 0;
-    gap_ = false; ackNow_ = false; gapAt_ = -1; lastGap_ = -1; lastPkt_ = millis();
+    gap_ = false; ackNow_ = false; gapAt_ = -1; lastGap_ = -1; gapAckedAt_ = 0xFFFFFFFFu; lastPkt_ = millis();
     state_ = ACTIVE;
     return true;
   }
@@ -77,7 +77,9 @@ class Ota {
     size_t len = n - 4;
     lastPkt_ = millis();
     if (off != rxOff_) {                          // duplicate (ignore) or gap (ask again)
-      if (off > rxOff_) { if (gapAt_ < 0) gapAt_ = (int32_t)off; gap_ = true; }
+      // one "resend from here" answer per stuck position is enough: the rest of
+      // the window behind the hole would only produce stale duplicates
+      if (off > rxOff_ && rxOff_ != gapAckedAt_) { if (gapAt_ < 0) gapAt_ = (int32_t)off; gap_ = true; }
       return;
     }
     if (rxOff_ + len > total_) { if (gapAt_ < 0) gapAt_ = (int32_t)off; gap_ = true; return; }
@@ -105,6 +107,7 @@ class Ota {
                                         (written_ - lastAck_ >= ACK_EVERY || written_ == total_)))) {
       // the offset that revealed a gap lets the app tell this answer from older ones
       lastGap_ = gap_ ? gapAt_ : -1;
+      if (gap_) gapAckedAt_ = written_;
       gap_ = false; ackNow_ = false; gapAt_ = -1; lastAck_ = written_;
       return true;
     }
@@ -145,6 +148,7 @@ class Ota {
   volatile bool     gap_ = false, ackNow_ = false;
   volatile int32_t  gapAt_ = -1;
   int32_t           lastGap_ = -1;
+  uint32_t          gapAckedAt_ = 0xFFFFFFFFu;
   uint32_t total_ = 0, written_ = 0, lastAck_ = 0, crc_ = 0, crcWant_ = 0;
   char err_[96] = "";
 };

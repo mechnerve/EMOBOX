@@ -131,7 +131,7 @@ class OtaTransfer {
     this.image, {
     this.onProgress,
     this.window = 4096,
-    this.ackTimeout = const Duration(seconds: 5),
+    this.ackTimeout = const Duration(seconds: 3),
     this.beginTimeout = const Duration(seconds: 20),
     this.endTimeout = const Duration(seconds: 20),
     this.maxStalls = 8,

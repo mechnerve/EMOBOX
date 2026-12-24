@@ -46,6 +46,7 @@ class FakeRobot implements OtaPort {
   int total = 0, crcWant = 0, rxOff = 0, lastAck = 0;
   bool active = false, done = false, gap = false;
   int gapAt = -1;
+  int gapAckedAt = -1; // same rule as the firmware: one gap answer per stuck position
   int noRespWrites = 0, respWrites = 0;
 
   @override
@@ -70,6 +71,7 @@ class FakeRobot implements OtaPort {
         crcWant = msg['crc'] as int;
         rxOff = 0;
         lastAck = 0;
+        gapAckedAt = -1;
         flash.clear();
         active = true;
         _say({'s': 'ready', 'ok': 0});
@@ -110,7 +112,7 @@ class FakeRobot implements OtaPort {
     if (!active || p.length < 5) return;
     final off = p[0] | (p[1] << 8) | (p[2] << 16) | (p[3] << 24);
     if (off != rxOff) {
-      if (off > rxOff) {
+      if (off > rxOff && rxOff != gapAckedAt) {
         if (gapAt < 0) gapAt = off;
         gap = true;
       }
@@ -126,7 +128,10 @@ class FakeRobot implements OtaPort {
     final w = flash.length;
     if (gap || (w > lastAck && (w - lastAck >= 4096 || w == total))) {
       final msg = <String, dynamic>{'ok': w};
-      if (gap) msg['gap'] = gapAt;
+      if (gap) {
+        msg['gap'] = gapAt;
+        gapAckedAt = w;
+      }
       gap = false;
       gapAt = -1;
       lastAck = w;
