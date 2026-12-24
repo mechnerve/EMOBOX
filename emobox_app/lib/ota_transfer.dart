@@ -148,7 +148,8 @@ class OtaTransfer {
 
   void cancel() {
     _cancelled = true;
-    _arrived?.complete();
+    final c = _arrived;
+    if (c != null && !c.isCompleted) c.complete();
   }
 
   Future<void> run() async {
@@ -185,8 +186,18 @@ class OtaTransfer {
           pkt.setRange(4, 4 + n, image, off);
           await _write(pkt);
         }
-        // the robot answers with how much is safely in flash
-        var a = await _wait((m) => m.containsKey('ok') || m['s'] == 'error', ackTimeout);
+        // the robot answers with how much is safely in flash. Answers about older
+        // windows can still be on their way: only accept progress past [ok], or a
+        // "gap" answer caused by a packet of THIS window.
+        final start = ok;
+        var a = await _wait((m) {
+          if (m['s'] == 'error') return true;
+          final got = m['ok'];
+          if (got is! num) return false;
+          if (got > start) return true;
+          final g = m['gap'];
+          return g is num && g >= start && g < end;
+        }, ackTimeout);
         if (a == null) {
           // no answer: ask where it is
           if (++stalls > maxStalls) throw OtaException('The robot stopped answering during the update.');

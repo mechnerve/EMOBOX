@@ -222,6 +222,7 @@ void sendOta(const char* s, const char* msg = nullptr) {
   if (s) d["s"] = s;
   d["ok"] = ota.written();
   d["size"] = ota.total();
+  if (!s && ota.lastGap() >= 0) d["gap"] = ota.lastGap();   // "resend from ok": packet at 'gap' was out of order
   if (msg) d["msg"] = msg;
   char buf[Link::MAX_MSG];
   serializeJson(d, buf, sizeof(buf));

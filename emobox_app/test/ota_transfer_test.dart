@@ -45,6 +45,7 @@ class FakeRobot implements OtaPort {
   final BytesBuilder flash = BytesBuilder();
   int total = 0, crcWant = 0, rxOff = 0, lastAck = 0;
   bool active = false, done = false, gap = false;
+  int gapAt = -1;
   int noRespWrites = 0, respWrites = 0;
 
   @override
@@ -109,7 +110,10 @@ class FakeRobot implements OtaPort {
     if (!active || p.length < 5) return;
     final off = p[0] | (p[1] << 8) | (p[2] << 16) | (p[3] << 24);
     if (off != rxOff) {
-      if (off > rxOff) gap = true;
+      if (off > rxOff) {
+        if (gapAt < 0) gapAt = off;
+        gap = true;
+      }
       _maybeAck();
       return;
     }
@@ -121,9 +125,12 @@ class FakeRobot implements OtaPort {
   void _maybeAck() {
     final w = flash.length;
     if (gap || (w > lastAck && (w - lastAck >= 4096 || w == total))) {
+      final msg = <String, dynamic>{'ok': w};
+      if (gap) msg['gap'] = gapAt;
       gap = false;
+      gapAt = -1;
       lastAck = w;
-      _say({'ok': w});
+      _say(msg);
     }
   }
 }
@@ -206,6 +213,13 @@ void main() {
       await OtaTransfer(bot, img).run();
       expect(bot.flash.toBytes(), img);
       expect(bot.respWrites, greaterThan(0));
+    });
+
+    test('10 % loss on a big file still finishes (stale answers ignored)', () async {
+      final img = makeImage(700000, seed: 11);
+      final bot = FakeRobot(lossPct: 10, dupPct: 10, seed: 12);
+      await OtaTransfer(bot, img, ackTimeout: fast).run();
+      expect(bot.flash.toBytes(), img);
     });
 
     test('occasional write errors are retried', () async {

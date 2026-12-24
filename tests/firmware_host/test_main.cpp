@@ -62,6 +62,7 @@ static int distinctFrames(size_t from) {
 
 
 // ---- firmware update: a simulated phone app (same protocol as lib/ota_transfer.dart) ----
+static int g_gapAnswers = 0;
 static uint32_t crcOf(const std::vector<uint8_t>& v) { return crc32Update(0, v.data(), v.size()); }
 static std::vector<uint8_t> makeImage(size_t n, unsigned seed) {
   std::vector<uint8_t> v(n); srand(seed); for (auto& b : v) b = rand() & 255; v[0] = 0xE9;
@@ -100,11 +101,17 @@ static std::string phoneSendsFirmware(const std::vector<uint8_t>& img, int lossP
     uint32_t waited = 0; bool got = false;
     while (waited < 6000) {
       run(8); waited += 8;
-      JsonDocument a = lastOta(m2);
-      if (!a.isNull()) {
+      // same rule as the app: progress past 'ok', or a gap caused by a packet of this window
+      for (size_t i = m2; i < g_sent.size() && !got; i++) {
+        JsonDocument a; if (deserializeJson(a, g_sent[i]) || a["t"] != "ota") continue;
         if (a["s"] == "error") return std::string("error:") + (const char*)(a["msg"] | "");
-        if ((uint32_t)a["ok"] > ok || a["ok"] == (uint32_t)img.size()) { ok = a["ok"]; got = true; break; }
+        if (a["ok"].isNull()) continue;
+        uint32_t o = a["ok"];
+        bool gapHere = !a["gap"].isNull() && (uint32_t)a["gap"] >= ok && (uint32_t)a["gap"] < end;
+        if (o > ok || gapHere) { if (gapHere) g_gapAnswers++; ok = o; got = true; }
       }
+      if (got) break;
+      m2 = g_sent.size();
     }
     if (!got) {                                                              // like the app: ask for status
       if (++stalls > 20) return "timeout";
@@ -323,7 +330,8 @@ int main(int argc, char** argv) {
     auto img2 = makeImage(250000, 9);
     r = phoneSendsFirmware(img2, 3, 3, 240, 0xFFFFFFFF, &lost);
     CHECK(r == "done" && g_flashImage == img2, "3% packets lost + 3% doubled: still a perfect copy");
-    printf("     (%d packets were dropped and resent)\n", lost);
+    printf("     (%d packets were dropped and resent, %d gap answers)\n", lost, g_gapAnswers);
+    CHECK(g_gapAnswers > 0, "robot answers a gap at once, tagged with the packet that showed it");
     restartAt = 0; run(100);
 
     auto img3 = makeImage(80000, 4);

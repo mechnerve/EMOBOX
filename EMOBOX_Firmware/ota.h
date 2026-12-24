@@ -65,7 +65,7 @@ class Ota {
     xStreamBufferReset(sb_);
     if (!Update.begin(size)) return fail(Update.errorString());
     total_ = size; crcWant_ = crc; crc_ = 0; written_ = 0; rxOff_ = 0; lastAck_ = 0;
-    gap_ = false; ackNow_ = false; lastPkt_ = millis();
+    gap_ = false; ackNow_ = false; gapAt_ = -1; lastGap_ = -1; lastPkt_ = millis();
     state_ = ACTIVE;
     return true;
   }
@@ -76,11 +76,14 @@ class Ota {
     uint32_t off = (uint32_t)d[0] | ((uint32_t)d[1] << 8) | ((uint32_t)d[2] << 16) | ((uint32_t)d[3] << 24);
     size_t len = n - 4;
     lastPkt_ = millis();
-    if (off != rxOff_) { if (off > rxOff_) gap_ = true; return; }   // duplicate (ignore) or gap (ask again)
-    if (rxOff_ + len > total_) { gap_ = true; return; }
+    if (off != rxOff_) {                          // duplicate (ignore) or gap (ask again)
+      if (off > rxOff_) { if (gapAt_ < 0) gapAt_ = (int32_t)off; gap_ = true; }
+      return;
+    }
+    if (rxOff_ + len > total_) { if (gapAt_ < 0) gapAt_ = (int32_t)off; gap_ = true; return; }
     size_t put = xStreamBufferSend(sb_, d + 4, len, 0);
     rxOff_ += put;
-    if (put != len) gap_ = true;                 // buffer full (app sent too far ahead): resend from rxOff
+    if (put != len) { if (gapAt_ < 0) gapAt_ = (int32_t)off; gap_ = true; }   // buffer full: resend from rxOff
   }
 
   // Main loop: move received bytes into flash. Returns true when an answer
@@ -100,12 +103,15 @@ class Ota {
     // was seen (then the answer tells the app where to resend from)
     if (drained && (ackNow_ || gap_ || (written_ > lastAck_ &&
                                         (written_ - lastAck_ >= ACK_EVERY || written_ == total_)))) {
-      gap_ = false; ackNow_ = false; lastAck_ = written_;
+      // the offset that revealed a gap lets the app tell this answer from older ones
+      lastGap_ = gap_ ? gapAt_ : -1;
+      gap_ = false; ackNow_ = false; gapAt_ = -1; lastAck_ = written_;
       return true;
     }
     return false;
   }
   void requestAck() { ackNow_ = true; }          // "ota_status": answer at the next drain
+  int32_t lastGap() const { return lastGap_; }  // -1 = the last answer was not about a gap
 
   bool finish() {
     if (state_ != ACTIVE) return fail("no update running");
@@ -137,6 +143,8 @@ class Ota {
   volatile State    state_ = IDLE;
   volatile uint32_t rxOff_ = 0, lastPkt_ = 0;
   volatile bool     gap_ = false, ackNow_ = false;
+  volatile int32_t  gapAt_ = -1;
+  int32_t           lastGap_ = -1;
   uint32_t total_ = 0, written_ = 0, lastAck_ = 0, crc_ = 0, crcWant_ = 0;
   char err_[96] = "";
 };
