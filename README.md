@@ -198,7 +198,9 @@ Every message is one JSON object, up to about 240 bytes.
 {"c":"move","v":"fwd","n":4}                 fwd back left right swing tiptoe shake dance stop
 {"c":"time","t":1734567890,"tz":330}         unix seconds, minutes from UTC
 {"c":"notify","app":"WhatsApp","title":"Ravi","msg":"Hi","icon":"W"}
-{"c":"rps","v":"rock"}                       rock paper scissors
+{"c":"rps","v":"rock"}                       rock paper scissors (hand icons on screen)
+{"c":"clock","style":1,"h24":false,"sec":true,"date":true,"col":"#FFD23F","show":true}
+                                             clock: style 0 digital, 1 classic, 2 minimal, 3 ring; col "" = eye colour
 {"c":"set","name":"EMOBOX","sleep":10,"idle":true,"auto":false,"notif":true,"nsec":8,"speed":2}
 {"c":"trim","i":0,"v":5}  /  {"c":"trim","i":-1,"save":true}
 {"c":"restart"}   {"c":"factory"}
@@ -208,6 +210,7 @@ Every message is one JSON object, up to about 240 bytes.
 ```
 {"t":"state","bat":87,"mv":4012,"mode":"pet","mood":"happy","move":"none","fw":"1.0.0"}   every 5 s
 {"t":"cfg","name":"EMOBOX","col":"#33E0FF","size":100,...,"trim":[0,0,0,0]}             after every change
+{"t":"clk","style":1,"h24":false,"sec":true,"date":true,"col":""}                         clock options (on connect / after change)
 {"t":"ev","e":"rps","bot":"paper","res":"win"}                                          res = from your side
 ```
 

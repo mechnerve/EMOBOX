@@ -38,6 +38,7 @@ class BotLink extends ChangeNotifier {
 
   /// Latest robot settings: name, col, size, bright, sleep, idle, auto, notif, nsec, speed, trim
   Map<String, dynamic> cfg = {};
+  Map<String, dynamic> clk = {}; // clock screen options (firmware 2.1+)
 
   /// true when the last commands were not confirmed by the robot
   bool linkProblem = false;
@@ -221,6 +222,7 @@ class BotLink extends ChangeNotifier {
     device = null;
     state = {};
     cfg = {};
+    clk = {};
     notifyListeners();
   }
 
@@ -319,6 +321,14 @@ class BotLink extends ChangeNotifier {
       });
   Future<void> setting(Map<String, dynamic> kv) => send({'c': 'set', ...kv});
 
+  /// Clock screen options. Updated here straight away so the preview follows the
+  /// finger; the robot echoes the saved values back.
+  Future<void> clockSetting(Map<String, dynamic> kv) {
+    clk = {...clk, ...kv}..remove('show');
+    notifyListeners();
+    return send({'c': 'clock', ...kv});
+  }
+
   // ---------------------------------------------------------------- receiving
   void _onData(List<int> value) {
     try {
@@ -337,6 +347,9 @@ class BotLink extends ChangeNotifier {
           break;
         case 'cfg':
           cfg = m;
+          break;
+        case 'clk':
+          clk = m;
           break;
         case 'ev':
           _events.add(m);

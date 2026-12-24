@@ -70,7 +70,7 @@ jobs:
         working-directory: build_app
         run: |
           for attempt in 1 2 3; do
-            if flutter build apk --release --build-name 2.0.0 --build-number ${{ github.run_number }}; then exit 0; fi
+            if flutter build apk --release --build-name 2.1.0 --build-number ${{ github.run_number }}; then exit 0; fi
             echo "::warning::Build attempt $attempt failed - retrying in 60 s (package servers sometimes rate-limit)"
             sleep 60
           done
@@ -84,11 +84,11 @@ jobs:
       - name: Publish the APK as a download link (GitHub Release)
         if: github.ref == 'refs/heads/main'
         run: |
-          cp build_app/build/app/outputs/flutter-apk/app-release.apk EMOBOX-2.0.0.apk
-          TAG="app-2.0.0-build-${{ github.run_number }}"
-          NOTE="EMOBOX app 2.0.0 (build ${{ github.run_number }}). Tap EMOBOX-2.0.0.apk below to download."
+          cp build_app/build/app/outputs/flutter-apk/app-release.apk EMOBOX-2.1.0.apk
+          TAG="app-2.1.0-build-${{ github.run_number }}"
+          NOTE="EMOBOX app 2.1.0 (build ${{ github.run_number }}). Tap EMOBOX-2.1.0.apk below to download."
           if [ -z "${{ secrets.EMOBOX_KEYSTORE_B64 }}" ]; then NOTE="$NOTE Signed with a temporary key (signing secrets not set yet)."; fi
-          gh release create "$TAG" EMOBOX-2.0.0.apk --title "EMOBOX app 2.0.0 (build ${{ github.run_number }})" --notes "$NOTE" --latest
+          gh release create "$TAG" EMOBOX-2.1.0.apk --title "EMOBOX app 2.1.0 (build ${{ github.run_number }})" --notes "$NOTE" --latest
         env:
           GH_TOKEN: ${{ github.token }}
 

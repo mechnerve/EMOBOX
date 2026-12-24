@@ -50,6 +50,7 @@ uint32_t holdUntil = 0;        // "hold to walk": stops by itself if the app sto
 void setMode(Mode m);
 void sendState();
 void sendConfig();
+void sendClock();
 void sendEvent(const char* name, const char* a = nullptr, const char* av = nullptr,
                const char* b = nullptr, const char* bv = nullptr);
 void scheduleAutoMove();
@@ -60,7 +61,8 @@ char     nIcon = '!';
 uint32_t notifUntil = 0;
 
 // rock-paper-scissors result shown on screen
-char     rpsBot[12] = "", rpsRes[8] = "";
+char     rpsBot[12] = "", rpsYou[12] = "", rpsRes[8] = "";
+bool     redrawAll = false;   // a setting changed: redraw the current still screen
 uint32_t rpsUntil = 0;
 
 // time from the phone
@@ -138,6 +140,22 @@ void sendConfig() {
   ble.send(buf);
 }
 
+// clock options go in their own message (the config one is close to the size limit)
+void sendClock() {
+  if (!ble.connected()) return;
+  JsonDocument d;
+  char col[8]; colorToHex(S.clkCol, col);
+  d["t"] = "clk";
+  d["style"] = S.clkStyle;
+  d["h24"] = S.clk24;
+  d["sec"] = S.clkSec;
+  d["date"] = S.clkDate;
+  d["col"] = S.clkCol ? col : "";
+  char buf[Link::MAX_MSG];
+  serializeJson(d, buf, sizeof(buf));
+  ble.send(buf);
+}
+
 void sendEvent(const char* name, const char* a, const char* av, const char* b, const char* bv) {
   if (!ble.connected()) return;
   JsonDocument d;
@@ -159,7 +177,7 @@ void handleCommand(const char* msg) {
   touch();
   bool saveCfg = false;
 
-  if (!strcmp(c, "get")) { sendConfig(); sendState(); }
+  if (!strcmp(c, "get")) { sendConfig(); sendClock(); sendState(); }
 
   else if (!strcmp(c, "mood")) {
     eyes.setMood(moodFromName(d["v"] | "neutral"), d["ms"] | 0);
@@ -170,7 +188,7 @@ void handleCommand(const char* msg) {
     if (d["col"].is<const char*>()) S.eyeColor = hexToColor(d["col"]);
     if (d["size"].is<int>())   S.eyeSize = constrain((int)d["size"], 60, 130);
     if (d["bright"].is<int>()) S.bright = constrain((int)d["bright"], 10, 100);
-    applyLook(); saveCfg = true;
+    applyLook(); saveCfg = true; redrawAll = true;
   }
 
   else if (!strcmp(c, "mode")) {
@@ -202,6 +220,7 @@ void handleCommand(const char* msg) {
     if (d["tz"].is<int>()) { S.tzMin = d["tz"]; saveCfg = true; }
     millisAtSync = millis();
     timeSynced = epochAtSync > 1600000000LL;
+    redrawAll = true;
   }
 
   else if (!strcmp(c, "notify")) {
@@ -225,6 +244,7 @@ void handleCommand(const char* msg) {
     int b = random(3);
     const char* res = (y == b) ? "draw" : ((y - b + 3) % 3 == 1) ? "win" : "lose";
     strlcpy(rpsBot, picks[b], sizeof(rpsBot));
+    strlcpy(rpsYou, picks[y], sizeof(rpsYou));
     strlcpy(rpsRes, res, sizeof(rpsRes));
     rpsUntil = millis() + 3500;
     lastGame = millis();
@@ -242,6 +262,20 @@ void handleCommand(const char* msg) {
     if (d["nsec"].is<int>())   S.notifSec = constrain((int)d["nsec"], 3, 30);
     if (d["speed"].is<int>())  S.walkSpeed = constrain((int)d["speed"], 1, 3);
     applyLook(); saveCfg = true;
+  }
+
+  else if (!strcmp(c, "clock")) {                  // clock screen options
+    if (d["style"].is<int>()) S.clkStyle = constrain((int)d["style"], 0, 3);
+    if (d["h24"].is<bool>())  S.clk24 = d["h24"];
+    if (d["sec"].is<bool>())  S.clkSec = d["sec"];
+    if (d["date"].is<bool>()) S.clkDate = d["date"];
+    if (d["col"].is<const char*>()) {
+      const char* h = d["col"];
+      S.clkCol = (h[0] == '#' && strlen(h) == 7) ? (uint32_t)strtoul(h + 1, nullptr, 16) : 0;
+    }
+    if (d["show"] | false) setMode(MODE_CLOCK);     // jump to the clock to see the change
+    redrawAll = true; saveCfg = true;
+    sendClock();
   }
 
   else if (!strcmp(c, "trim")) {                   // live servo calibration
@@ -307,14 +341,15 @@ bool drawFrame() {
   if (notifUntil && now < notifUntil)      { scr = SCR_NOTIF; key = notifSeq; }
   else if (rpsUntil && now < rpsUntil)     { scr = SCR_RPS;   key = rpsUntil; }
   else if (mode == MODE_SLEEP)             { scr = SCR_SLEEP; key = now / 80; }      // ~12 fps is plenty
-  else if (mode == MODE_CLOCK)             { scr = SCR_CLOCK; key = timeSynced ? (millis() - millisAtSync) / 1000 : 0; }
+  else if (mode == MODE_CLOCK)             { scr = SCR_CLOCK; key = timeSynced ? (millis() - millisAtSync) / (S.clkSec ? 1000 : 10000) : 0; }
   else                                     { scr = SCR_FACE; }
-  bool changed = scr != lastScreen;
+  bool changed = scr != lastScreen || redrawAll;
+  redrawAll = false;
   if (scr != SCR_FACE && !changed && key == lastKey) return false;
   lastKey = key;
 
   if (scr == SCR_NOTIF) { eyes.drawNotification(nApp, nTitle, nMsg, nIcon); }
-  else if (scr == SCR_RPS) { eyes.drawRps(rpsBot, rpsRes); }
+  else if (scr == SCR_RPS) { eyes.drawRps(rpsYou, rpsBot, rpsRes); }
   else if (scr == SCR_SLEEP) { eyes.drawSleep(); }
   else if (scr == SCR_CLOCK) {
     int hh = 0, mm = 0, ss = 0; char date[24] = "";
@@ -326,7 +361,9 @@ bool drawFrame() {
       static const char* mon[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
       snprintf(date, sizeof(date), "%s %d %s", days[tmv.tm_wday], tmv.tm_mday, mon[tmv.tm_mon]);
     }
-    eyes.drawClock(hh, mm, ss, date, timeSynced);
+    Eyes::ClockOpts o;
+    o.style = S.clkStyle; o.h24 = S.clk24; o.sec = S.clkSec; o.date = S.clkDate; o.rgb = S.clkCol;
+    eyes.drawClock(hh, mm, ss, date, timeSynced, o);
   }
   else {
     eyes.drawFace();
@@ -402,7 +439,7 @@ void loop() {
   if (ble.takeJustConnected()) {
     Serial.printf("[BLE] phone connected (%u link%s)\n", ble.links(), ble.links() == 1 ? "" : "s");
     eyes.setMood(M_HAPPY, 1500);
-    sendConfig(); sendState();
+    sendConfig(); sendClock(); sendState();
   }
   if (ble.takeJustDisconnected()) Serial.printf("[BLE] phone disconnected (%u left)\n", ble.links());
 

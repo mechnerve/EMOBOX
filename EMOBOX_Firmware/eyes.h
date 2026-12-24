@@ -131,19 +131,42 @@ class Eyes {
   }
 
   // ---- clock ---------------------------------------------------------------
-  void drawClock(int hh, int mm, int ss, const char* dateLine, bool synced) {
+  // style 0 digital, 1 classic analog, 2 minimal analog, 3 ring (digital + seconds ring)
+  struct ClockOpts { uint8_t style = 1; bool h24 = false, sec = true, date = true; uint32_t rgb = 0; };
+
+  void drawClock(int hh, int mm, int ss, const char* dateLine, bool synced, const ClockOpts& o) {
     c_->fillScreen(0x0000);
-    char buf[8];
-    if (synced) snprintf(buf, sizeof(buf), "%02d:%02d", hh, mm); else strcpy(buf, "--:--");
-    centerText(buf, 96, 6, color(rgb_));
-    if (synced) {
-      // seconds ring dot around the edge
-      float a = (ss / 60.0f) * TWO_PI - HALF_PI;
-      c_->fillCircle(120 + int(cosf(a) * 108), 120 + int(sinf(a) * 108), 5, color(rgb_, 70));
-      centerText(dateLine, 160, 2, color(0xFFFFFF, 60));
-    } else {
-      centerText("open the app", 160, 2, color(0xFFFFFF, 60));
+    uint32_t base = o.rgb ? o.rgb : rgb_;
+    uint16_t acc = color(base), dim = color(base, 28), white = color(0xFFFFFF), muted = color(0xFFFFFF, 55);
+    if (!synced) {
+      centerText("--:--", 96, 6, acc);
+      centerText("open the app", 160, 2, muted);
+      return;
     }
+    if (o.style == 1 || o.style == 2) { drawAnalog(hh, mm, ss, dateLine, o, acc, dim, white, muted); return; }
+
+    // digital and ring
+    char buf[8], ap[3] = "";
+    int h = hh;
+    if (!o.h24) { strcpy(ap, hh < 12 ? "AM" : "PM"); h = hh % 12; if (h == 0) h = 12; }
+    snprintf(buf, sizeof(buf), o.h24 ? "%02d:%02d" : "%d:%02d", h, mm);
+    if (o.style == 3) {
+      int lit = o.sec ? ss : mm;                       // ring fills with seconds (or minutes)
+      for (int i = 0; i < 60; i++) {
+        float a = i * (TWO_PI / 60) - HALF_PI;
+        bool big = i % 5 == 0;
+        spoke(a, big ? 100 : 104, 114, big ? 2.6f : 1.6f, i <= lit ? acc : dim);
+      }
+      centerText(buf, 92, 5, white);
+    } else {
+      centerText(buf, 94, 6, acc);
+      if (o.sec) {                                     // seconds dot running round the edge
+        float a = (ss / 60.0f) * TWO_PI - HALF_PI;
+        c_->fillCircle(120 + int(cosf(a) * 108), 120 + int(sinf(a) * 108), 5, color(base, 70));
+      }
+    }
+    if (ap[0]) centerText(ap, 66, 2, muted);
+    if (o.date) centerText(dateLine, 158, 2, muted);
   }
 
   // ---- notification card ---------------------------------------------------
@@ -164,13 +187,32 @@ class Eyes {
   }
 
   // ---- game: rock / paper / scissors ---------------------------------------
-  void drawRps(const char* botPick, const char* result) {
+  // Both hands drawn as emoji-style icons: yours on the left, the robot's on the
+  // right. A crown marks the winner, the face at the bottom shows how you did.
+  static int rpsIndex(const char* n) { return !strcmp(n, "paper") ? 1 : !strcmp(n, "scissors") ? 2 : 0; }
+
+  void drawRps(const char* youPick, const char* botPick, const char* result) {
     c_->fillScreen(0x0000);
-    centerText("I pick", 54, 2, color(0xFFFFFF, 70));
-    String p = botPick; p.toUpperCase();
-    centerText(p.c_str(), 86, 4, color(rgb_));
-    const char* t = strcmp(result, "win") == 0 ? "YOU WIN!" : strcmp(result, "lose") == 0 ? "I WIN!" : "DRAW";
-    centerText(t, 150, 3, color(0xFFFFFF));
+    bool win = !strcmp(result, "win"), lose = !strcmp(result, "lose");
+    uint16_t good = color(0x2BD46A, 40), bad = color(0x404858, 55), even = color(0xFFB020, 35);
+    c_->fillCircle(70, 108, 47, win ? good : lose ? bad : even);
+    c_->fillCircle(170, 108, 47, lose ? good : win ? bad : even);
+    uint16_t skin = color(0xFFCC4D), edge = color(0xB86A00);
+    drawHandIcon(rpsIndex(youPick), 70, 112, 0.92f, false, skin, edge);
+    drawHandIcon(rpsIndex(botPick), 170, 112, 0.92f, true, skin, edge);
+    if (win || lose) drawCrown(win ? 70 : 170, 50, color(0xFFD23F), color(0xB07A00));
+    centerTextAt("YOU", 70, 162, 2, color(0xFFFFFF, 60));
+    centerTextAt("ME", 170, 162, 2, color(0xFFFFFF, 60));
+    drawFaceIcon(120, 202, 20, win ? 0 : lose ? 2 : 1);
+  }
+
+  void centerTextAt(const char* t, int cx, int y, int size, uint16_t col) {
+    c_->setTextSize(size);
+    c_->setTextColor(col);
+    int16_t x1, y1; uint16_t tw, th;
+    c_->getTextBounds(t, 0, 0, &x1, &y1, &tw, &th);
+    c_->setCursor(cx - (int)tw / 2, y);
+    c_->print(t);
   }
 
   void centerText(const char* t, int y, int size, uint16_t col) {
@@ -209,6 +251,144 @@ class Eyes {
     c_->fillCircle(cx - r / 2, cy - r / 4, r / 2 + 2, col);
     c_->fillCircle(cx + r / 2, cy - r / 4, r / 2 + 2, col);
     c_->fillTriangle(cx - r - 1, cy, cx + r + 1, cy, cx, cy + r + 4, col);
+  }
+
+  // ---- shape helpers (clock hands, hand icons) -------------------------------
+  void quad(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, uint16_t col) {
+    c_->fillTriangle(lroundf(x0), lroundf(y0), lroundf(x1), lroundf(y1), lroundf(x2), lroundf(y2), col);
+    c_->fillTriangle(lroundf(x0), lroundf(y0), lroundf(x2), lroundf(y2), lroundf(x3), lroundf(y3), col);
+  }
+  // radial bar from radius r0 to r1 at angle a (0 = 3 o'clock, clockwise), width w
+  void spoke(float a, float r0, float r1, float w, uint16_t col) {
+    float dx = cosf(a), dy = sinf(a), px = -dy * w / 2, py = dx * w / 2;
+    quad(120 + dx * r0 + px, 120 + dy * r0 + py, 120 + dx * r1 + px, 120 + dy * r1 + py,
+         120 + dx * r1 - px, 120 + dy * r1 - py, 120 + dx * r0 - px, 120 + dy * r0 - py, col);
+  }
+  // tapered watch hand: wide at the centre, narrow rounded tip, short tail
+  void hand(float a, float len, float tail, float w, uint16_t col) {
+    float dx = cosf(a), dy = sinf(a), px = -dy, py = dx, wt = max(1.0f, w * 0.4f);
+    quad(120 - dx * tail + px * w / 2, 120 - dy * tail + py * w / 2, 120 + dx * len + px * wt / 2, 120 + dy * len + py * wt / 2,
+         120 + dx * len - px * wt / 2, 120 + dy * len - py * wt / 2, 120 - dx * tail - px * w / 2, 120 - dy * tail - py * w / 2, col);
+    c_->fillCircle(lroundf(120 + dx * len), lroundf(120 + dy * len), max(0, int(wt / 2)), col);
+  }
+  void capsule(float x0, float y0, float x1, float y1, float r, uint16_t col) {
+    float dx = x1 - x0, dy = y1 - y0, l = sqrtf(dx * dx + dy * dy);
+    if (l > 0.5f) { float px = -dy / l * r, py = dx / l * r; quad(x0 + px, y0 + py, x1 + px, y1 + py, x1 - px, y1 - py, x0 - px, y0 - py, col); }
+    c_->fillCircle(lroundf(x0), lroundf(y0), lroundf(r), col);
+    c_->fillCircle(lroundf(x1), lroundf(y1), lroundf(r), col);
+  }
+
+  void drawAnalog(int hh, int mm, int ss, const char* dateLine, const ClockOpts& o,
+                  uint16_t acc, uint16_t dim, uint16_t white, uint16_t muted) {
+    const float Q = HALF_PI;
+    bool classic = o.style == 1;
+    for (int i = 0; i < 60; i++) {
+      float a = i * (TWO_PI / 60) - Q;
+      if (i % 5 == 0) {
+        bool quarter = i % 15 == 0;
+        if (classic) spoke(a, quarter ? 94 : 99, 113, quarter ? 5.0f : 3.0f, acc);
+        else c_->fillCircle(lroundf(120 + cosf(a) * 106), lroundf(120 + sinf(a) * 106), quarter ? 5 : 3, acc);
+      } else if (classic) {
+        c_->fillCircle(lroundf(120 + cosf(a) * 108), lroundf(120 + sinf(a) * 108), 1, dim);
+      }
+    }
+    if (classic) {
+      centerTextAt("12", 120, 30, 3, white);
+      centerTextAt("6", 120, 190, 3, white);
+      centerTextAt("3", 196, 109, 3, white);
+      centerTextAt("9", 44, 109, 3, white);
+    }
+    if (o.date) {                                     // date window in the lower half
+      c_->setTextSize(2);
+      int16_t x1, y1; uint16_t tw, th;
+      c_->getTextBounds(dateLine, 0, 0, &x1, &y1, &tw, &th);
+      int y = classic ? 150 : 152;
+      c_->fillRoundRect(120 - (int)tw / 2 - 6, y - 5, tw + 12, 24, 6, color(0xFFFFFF, 10));
+      centerText(dateLine, y, 2, muted);
+    }
+    float ha = ((hh % 12) + mm / 60.0f) * (TWO_PI / 12) - Q;
+    float ma = (mm + ss / 60.0f) * (TWO_PI / 60) - Q;
+    uint16_t hc = classic ? white : acc, mc = classic ? white : acc;
+    hand(ha, 56, 10, 9, hc);
+    hand(ma, 88, 12, 7, mc);
+    if (o.sec) {
+      float sa = ss * (TWO_PI / 60) - Q;
+      if (classic) { hand(sa, 100, 22, 2.5f, acc); }
+      else c_->fillCircle(lroundf(120 + cosf(sa) * 92), lroundf(120 + sinf(sa) * 92), 4, white);
+    }
+    c_->fillCircle(120, 120, 7, acc);
+    c_->fillCircle(120, 120, 3, 0x0000);
+  }
+
+  // Emoji-style hand: 0 rock (fist), 1 paper (open hand), 2 scissors (V).
+  // Drawn in a ~80x86 box around (cx, cy); every part gets a dark outline so the
+  // fingers stay separate. mirror = facing left.
+  void drawHandIcon(int kind, int cx, int cy, float s, bool mirror, uint16_t fill, uint16_t edge) {
+    const float E = 2.6f;                             // outline thickness, px
+    auto X = [&](float x) { return cx + (mirror ? -x : x) * s; };
+    auto Y = [&](float y) { return cy + y * s; };
+    auto cap = [&](float x0, float y0, float x1, float y1, float r) {
+      capsule(X(x0), Y(y0), X(x1), Y(y1), r * s + E, edge);
+      capsule(X(x0), Y(y0), X(x1), Y(y1), r * s, fill);
+    };
+    auto blob = [&](float x0, float y0, float x1, float y1, float r) {
+      float a = min(X(x0), X(x1)), b = max(X(x0), X(x1));
+      c_->fillRoundRect(lroundf(a - E), lroundf(Y(y0) - E), lroundf(b - a + 2 * E), lroundf(Y(y1) - Y(y0) + 2 * E), lroundf(r * s + E), edge);
+      c_->fillRoundRect(lroundf(a), lroundf(Y(y0)), lroundf(b - a), lroundf(Y(y1) - Y(y0)), lroundf(r * s), fill);
+    };
+    if (kind == 0) {                                  // fist: palm, four rounded knuckles, thumb across
+      blob(-26, -6, 26, 38, 15);
+      cap(-19, -14, -19, 0, 8.0f);
+      cap(-6, -18, -6, 0, 8.0f);
+      cap(7, -18, 7, 0, 8.0f);
+      cap(20, -14, 20, 0, 7.5f);
+      cap(-26, 12, 8, 8, 8.5f);
+    } else if (kind == 1) {                           // open hand: four spread fingers, palm, thumb
+      cap(-12, 8, -21, -27, 5.5f);
+      cap(-3, 6, -5, -39, 5.8f);
+      cap(8, 6, 11, -36, 5.8f);
+      cap(17, 10, 26, -21, 5.2f);
+      blob(-21, 2, 24, 42, 15);
+      cap(-19, 30, -38, 8, 6.0f);
+    } else {                                          // scissors / victory: two fingers in a V
+      cap(-5, 8, -18, -38, 6.0f);
+      cap(6, 8, 18, -38, 6.0f);
+      blob(-21, 2, 22, 42, 14);
+      cap(-2, 12, 16, 12, 6.5f);
+      cap(-23, 24, 0, 20, 6.5f);
+    }
+  }
+
+  void drawCrown(int cx, int cy, uint16_t fill, uint16_t edge) {
+    for (int pass = 0; pass < 2; pass++) {
+      int g = pass ? 0 : 2; uint16_t col = pass ? fill : edge;
+      c_->fillRoundRect(cx - 16 - g, cy + 2 - g, 32 + 2 * g, 9 + 2 * g, 2, col);
+      c_->fillTriangle(cx - 16 - g, cy + 4, cx - 16 - g, cy - 12 - g, cx - 4 + g, cy + 4, col);
+      c_->fillTriangle(cx - 8 - g, cy + 4, cx, cy - 16 - g, cx + 8 + g, cy + 4, col);
+      c_->fillTriangle(cx + 16 + g, cy + 4, cx + 16 + g, cy - 12 - g, cx + 4 - g, cy + 4, col);
+    }
+    c_->fillCircle(cx, cy + 6, 2, color(0xFF4060));
+  }
+
+  // round emoji face: 0 happy (you won), 1 neutral (draw), 2 sad with a tear (you lost)
+  void drawFaceIcon(int cx, int cy, int r, int kind) {
+    uint16_t face = color(0xFFCC4D), edge = color(0xB86A00), ink = color(0x3A2200);
+    c_->fillCircle(cx, cy, r + 2, edge);
+    c_->fillCircle(cx, cy, r, face);
+    c_->fillEllipse(cx - r * 2 / 5, cy - r / 4, max(2, r / 8), max(3, r / 5), ink);
+    c_->fillEllipse(cx + r * 2 / 5, cy - r / 4, max(2, r / 8), max(3, r / 5), ink);
+    int mw = r / 2, my = cy + r / 3;
+    if (kind == 0) {                                  // big open smile
+      c_->fillEllipse(cx, my - 1, mw, r / 3, ink);
+      c_->fillRoundRect(cx - mw - 1, my - r / 3 - 2, 2 * mw + 2, r / 3 + 1, 0, face);
+    } else if (kind == 2) {                           // frown + tear
+      c_->fillEllipse(cx, my + r / 6, mw - 1, r / 4, ink);
+      c_->fillEllipse(cx, my + r / 6 + 3, mw - 1, r / 4, face);
+      c_->fillCircle(cx + r * 2 / 5 + 1, cy + r / 6 + 2, 3, color(0x4FB4FF));
+      c_->fillTriangle(cx + r * 2 / 5 - 2, cy + r / 6 + 1, cx + r * 2 / 5 + 4, cy + r / 6 + 1, cx + r * 2 / 5 + 1, cy - r / 6, color(0x4FB4FF));
+    } else {
+      c_->fillRoundRect(cx - mw, my, 2 * mw, max(2, r / 8), 1, ink);
+    }
   }
 
   Mood target() const { return hasPending_ ? pending_ : mood_; }

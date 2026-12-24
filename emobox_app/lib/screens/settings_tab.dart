@@ -6,8 +6,9 @@ import '../notif_forwarder.dart';
 import '../theme.dart';
 import '../updates.dart';
 import 'alerts_page.dart';
+import 'clock_section.dart';
 
-const appVersion = '2.0.0';
+const appVersion = '2.1.0';
 
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
@@ -151,6 +152,8 @@ class _SettingsTabState extends State<SettingsTab> with WidgetsBindingObserver {
                 onChanged: (v) => link.setting({'auto': v}),
               ),
             ]),
+            const SectionTitle('Clock'),
+            const ClockSection(),
             SectionTitle('Leg calibration',
                 trailing: trimDirty
                     ? const Text('not saved', style: TextStyle(color: Emo.amber, fontSize: 12, fontWeight: FontWeight.w700))

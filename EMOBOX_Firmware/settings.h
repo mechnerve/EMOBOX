@@ -18,6 +18,12 @@ struct Settings {
   uint8_t  walkSpeed = 2;          // 1 slow, 2 normal, 3 fast
   int16_t  tzMin     = 330;        // time-zone offset from UTC in minutes (India = 330)
   int8_t   trim[4]   = {0, 0, 0, 0};  // servo trims, degrees (-30..30)
+  // clock screen
+  uint8_t  clkStyle  = 1;          // 0 digital, 1 classic analog, 2 minimal analog, 3 ring
+  bool     clk24     = false;      // 24-hour time (digital styles)
+  bool     clkSec    = true;       // show seconds
+  bool     clkDate   = true;       // show the date
+  uint32_t clkCol    = 0;          // clock colour RGB, 0 = same as the eyes
 };
 
 class SettingsStore {
@@ -37,6 +43,11 @@ class SettingsStore {
     s.notifSec  = p.getUChar("nsec", s.notifSec);
     s.walkSpeed = p.getUChar("speed", s.walkSpeed);
     s.tzMin     = p.getShort("tz", s.tzMin);
+    s.clkStyle  = min<uint8_t>(p.getUChar("cst", s.clkStyle), 3);
+    s.clk24     = p.getBool("c24", s.clk24);
+    s.clkSec    = p.getBool("csec", s.clkSec);
+    s.clkDate   = p.getBool("cdate", s.clkDate);
+    s.clkCol    = p.getUInt("ccol", s.clkCol);
     if (p.getBytesLength("trim") == sizeof(s.trim)) p.getBytes("trim", s.trim, sizeof(s.trim));
     p.end();
   }
@@ -56,6 +67,11 @@ class SettingsStore {
     p.putUChar("speed", s.walkSpeed);
     p.putShort("tz", s.tzMin);
     p.putBytes("trim", s.trim, sizeof(s.trim));
+    p.putUChar("cst", s.clkStyle);
+    p.putBool("c24", s.clk24);
+    p.putBool("csec", s.clkSec);
+    p.putBool("cdate", s.clkDate);
+    p.putUInt("ccol", s.clkCol);
     p.end();
   }
 
