@@ -7,7 +7,23 @@ PKG=com.emobox.emobox_app
 OUT=/tmp/emu_test; mkdir -p $OUT
 API=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 log() { echo "[api $API] $*"; }
-fail() { log "FAIL: $*"; adb logcat -d > $OUT/logcat.txt; adb shell dumpsys notification --noredact > $OUT/notifications.txt 2>/dev/null; screencap fail; kill $HTTP 2>/dev/null; exit 1; }
+ui_texts() {   # what is on screen right now (for the log)
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || { echo "   screen: (no dump)"; return 0; }
+  adb pull /sdcard/ui.xml $OUT/ui_last.xml >/dev/null 2>&1 || return 0
+  python3 - $OUT/ui_last.xml <<'PY'
+import re, sys
+x = open(sys.argv[1], encoding='utf-8', errors='ignore').read()
+t = [a for a in re.findall(r' text="([^"]+)"', x)][:25]
+print('   screen:', ' | '.join(t))
+PY
+}
+fail() {
+  log "FAIL: $*"
+  ui_texts
+  echo "---- updater log ----"; adb logcat -d -s EMOBOX-update:* | tail -40
+  echo "---- crashes / installer ----"; adb logcat -d AndroidRuntime:E PackageInstaller:* PackageManager:W ActivityTaskManager:W ActivityManager:W '*:S' | grep -iE "emobox|install|FATAL|denied|blocked" | tail -40
+  echo "---- http server ----"; cat $OUT/http.log | tail -20
+  adb logcat -d > $OUT/logcat.txt; screencap fail; kill $HTTP 2>/dev/null; exit 1; }
 screencap() { adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null; }
 code() { adb shell dumpsys package $PKG | grep -m1 -o 'versionCode=[0-9]*' | cut -d= -f2; }
 wait_log() {   # $1 regex, $2 seconds
@@ -33,6 +49,8 @@ PY
 }
 
 cd "$DIR" || exit 1
+log "waiting for the emulator's network"
+for i in $(seq 1 60); do adb shell ping -c 1 -W 1 10.0.2.2 > /dev/null 2>&1 && break; sleep 2; done
 python3 -m http.server 8000 --bind 0.0.0.0 > $OUT/http.log 2>&1 &
 HTTP=$!
 sleep 1
@@ -49,6 +67,7 @@ adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1
 sleep 8; screencap 1_opened
 adb shell pidof $PKG > /dev/null || fail "app is not running after start (crash?)"
 wait_log "Update ready" 150 || fail "app did not download the update"
+adb logcat -d -s EMOBOX-update:* | tail -8
 grep -q "emobox-1001.apk" $OUT/http.log || fail "did not download the x86_64 file"
 grep -q "missing-" $OUT/http.log && fail "downloaded the wrong processor's APK"
 log "update downloaded while the app was open; it must NOT install under the user's finger"
@@ -67,10 +86,12 @@ else
   adb shell cmd statusbar expand-notifications 2>/dev/null || adb shell input swipe 500 5 500 1200
   sleep 3; screencap 2_shade
   tap_text "Tap to install the update" || { sleep 3; tap_text "EMOBOX" ; } || fail "could not tap the notification"
+  sleep 3; ui_texts
   for i in $(seq 1 60); do
     [ "$(code)" = "1001" ] && break
-    tap_text "^(install|update)$" > /dev/null 2>&1
+    tap_text "^(install|update|ok)$"
     sleep 2
+    [ $((i % 5)) = 0 ] && ui_texts
   done
   screencap 3_after_install
   [ "$(code)" = "1001" ] || fail "update not installed after confirming"
