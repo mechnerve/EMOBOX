@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.WindowManager
 import android.service.notification.NotificationListenerService
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -16,13 +17,15 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         Updater.appVisible = true
-        Updater.maybeCheck(this)
+        Updater.schedule(this)                                   // hourly checks, even after a reboot
+        Updater.maybeCheck(this, minGapMs = Updater.OPEN_CHECK_MS) // and whenever the app is opened
     }
 
-    override fun onPause() {
+    // onStop (not onPause): a permission pop-up pauses the app but it is still in use
+    override fun onStop() {
         Updater.appVisible = false
-        Updater.maybeCheck(this)          // installs a downloaded update once the app is left
-        super.onPause()
+        Updater.onAppHidden(this)        // installs a ready update shortly after the app is left
+        super.onStop()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -91,7 +94,9 @@ class MainActivity : FlutterActivity() {
                         "status" to Updater.status(this),
                         "canInstall" to Updater.canInstall(this),
                         "build" to Updater.currentBuild(this),
-                        "ready" to Updater.updateReady(this)
+                        "ready" to Updater.updateReady(this),
+                        "progress" to Updater.progress(this),
+                        "abi" to Updater.abi()
                     )
                 )
                 "setAutoUpdate" -> {
@@ -104,6 +109,12 @@ class MainActivity : FlutterActivity() {
                 }
                 "installUpdate" -> {
                     Updater.installNow(this)
+                    result.success(true)
+                }
+                // robot firmware update: keep the phone awake while sending
+                "keepScreenOn" -> {
+                    if (call.arguments as? Boolean == true) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     result.success(true)
                 }
                 "openInstallPermission" -> {

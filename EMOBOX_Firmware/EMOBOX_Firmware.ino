@@ -20,6 +20,7 @@
 #include "motion.h"
 #include "eyes.h"
 #include "ble_link.h"
+#include "ota.h"
 
 // ---------------- hardware objects ------------------------------------------
 Arduino_DataBus* bus = new Arduino_ESP32SPI(PIN_TFT_DC, PIN_TFT_CS, PIN_TFT_SCK, PIN_TFT_MOSI, GFX_NOT_DEFINED);
@@ -34,6 +35,62 @@ SettingsStore store;
 Motion        motion;
 Eyes          eyes;
 Link          ble;           // not called 'link': that name is taken by the C library
+Ota           ota;           // firmware update from the app
+
+// ---------------- safe updates: keep the new firmware only if it works -------------
+// The bootloader keeps a just-updated firmware "on trial". We confirm it after it
+// has run 10 s with Bluetooth up; if it crashes or resets before that, the robot
+// goes back to the previous firmware by itself.
+extern "C" bool verifyRollbackLater() { return true; }   // we confirm it ourselves
+RTC_NOINIT_ATTR static uint32_t rtcMagic;
+RTC_NOINIT_ATTR static uint32_t rtcCrashes;
+bool     bootConfirmed = false;
+uint32_t restartAt = 0;          // restart after a finished update
+uint32_t otaScreenUntil = 0;     // keep the "updated / failed" screen up a moment
+bool     bleStarted = false;
+
+static bool otaFresh() {         // set when an update was just installed
+  Preferences p; if (!p.begin("emobox", true)) return false;
+  bool f = p.getBool("otanew", false); p.end(); return f;
+}
+static void setOtaFresh(bool on) {
+  Preferences p; if (!p.begin("emobox", false)) return;
+  if (on) p.putBool("otanew", true); else p.remove("otanew");
+  p.end();
+}
+
+// Backup for phones' updates if the bootloader can't roll back by itself:
+// three crashes in a row right after an update -> start the previous firmware.
+void bootGuard() {
+  esp_reset_reason_t r = esp_reset_reason();
+  if (rtcMagic != 0x454D4F42u || r == ESP_RST_POWERON) { rtcMagic = 0x454D4F42u; rtcCrashes = 0; }
+  bool crash = r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT;
+  rtcCrashes = crash ? rtcCrashes + 1 : 0;
+  if (rtcCrashes >= 3 && otaFresh()) {
+    const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
+    esp_app_desc_t desc;
+    if (other && esp_ota_get_partition_description(other, &desc) == ESP_OK) {
+      Serial.println("[update] new firmware keeps crashing - going back to the previous one");
+      rtcCrashes = 0; setOtaFresh(false);
+      if (esp_ota_set_boot_partition(other) == ESP_OK) { delay(100); esp_restart(); }
+    }
+  }
+}
+
+// called from loop: once the new firmware has run 10 s with Bluetooth working
+void confirmBoot() {
+  if (bootConfirmed || millis() < 10000 || !bleStarted) return;
+  bootConfirmed = true; rtcCrashes = 0;
+  const esp_partition_t* run = esp_ota_get_running_partition();
+  esp_ota_img_states_t st;
+  if (run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
+    esp_ota_mark_app_valid_cancel_rollback();
+    Serial.println("[update] new firmware confirmed");
+  }
+  if (otaFresh()) setOtaFresh(false);
+}
+
+void otaPacket(const uint8_t* d, size_t n) { ota.onPacket(d, n); }   // Bluetooth task
 
 // ---------------- modes -----------------------------------------------------
 enum Mode : uint8_t { MODE_PET, MODE_CLOCK, MODE_SLEEP, MODE_DANCE, MODE_PLAY };
@@ -133,6 +190,7 @@ void sendConfig() {
   d["notif"] = S.notifOn;
   d["nsec"] = S.notifSec;
   d["speed"] = S.walkSpeed;
+  d["ota"] = Ota::slotSize();          // 0 = can't update over Bluetooth (USB once)
   JsonArray tr = d["trim"].to<JsonArray>();
   for (int i = 0; i < 4; i++) tr.add(S.trim[i]);
   char buf[Link::MAX_MSG];
@@ -156,6 +214,20 @@ void sendClock() {
   ble.send(buf);
 }
 
+// firmware update progress / result to the phone
+void sendOta(const char* s, const char* msg = nullptr) {
+  if (!ble.connected()) return;
+  JsonDocument d;
+  d["t"] = "ota";
+  if (s) d["s"] = s;
+  d["ok"] = ota.written();
+  d["size"] = ota.total();
+  if (msg) d["msg"] = msg;
+  char buf[Link::MAX_MSG];
+  serializeJson(d, buf, sizeof(buf));
+  ble.send(buf);
+}
+
 void sendEvent(const char* name, const char* a, const char* av, const char* b, const char* bv) {
   if (!ble.connected()) return;
   JsonDocument d;
@@ -173,9 +245,51 @@ void handleCommand(const char* msg) {
   JsonDocument d;
   if (deserializeJson(d, msg)) { Serial.printf("[cmd] bad json: %s\n", msg); return; }
   const char* c = d["c"] | "";
-  Serial.printf("[cmd] %s\n", msg);
+  if (strncmp(c, "ota_", 4) != 0) Serial.printf("[cmd] %s\n", msg);
   touch();
   bool saveCfg = false;
+  // receipt so the app knows the command arrived
+  if (!d["id"].isNull() && ble.connected()) {
+    char ack[40]; snprintf(ack, sizeof(ack), "{\"t\":\"ack\",\"id\":%lu}", (unsigned long)d["id"].as<uint32_t>());
+    ble.send(ack);
+  }
+  // ---- firmware update ----
+  if (!strcmp(c, "ota_begin")) {
+    uint32_t size = d["size"] | 0u, crc = d["crc"] | 0u;
+    Serial.printf("[update] starting: %u bytes\n", (unsigned)size);
+    motion.stop(); holdUntil = 0; notifUntil = 0; rpsUntil = 0;
+    if (ota.begin(size, crc)) sendOta("ready");
+    else { Serial.printf("[update] can't start: %s\n", ota.error()); sendOta("error", ota.error()); otaScreenUntil = millis() + 6000; }
+    return;
+  }
+  if (!strcmp(c, "ota_status")) {
+    if (ota.active()) ota.requestAck();
+    else sendOta(ota.state() == Ota::DONE ? "done" : ota.state() == Ota::FAILED ? "error" : "idle",
+                 ota.state() == Ota::FAILED ? ota.error() : nullptr);
+    return;
+  }
+  if (!strcmp(c, "ota_end")) {
+    if (ota.finish()) {
+      Serial.println("[update] done - restarting into the new firmware");
+      setOtaFresh(true);
+      sendOta("done");
+      restartAt = millis() + 1500;
+    } else {
+      Serial.printf("[update] failed: %s\n", ota.error());
+      sendOta("error", ota.error());
+      otaScreenUntil = millis() + 6000;
+    }
+    return;
+  }
+  if (!strcmp(c, "ota_abort")) {
+    if (ota.active()) { ota.abort("cancelled in the app"); otaScreenUntil = millis() + 3000; }
+    sendOta("error", "cancelled");
+    return;
+  }
+  if (ota.active() || restartAt) {               // nothing else while updating
+    if (!strcmp(c, "get")) { sendConfig(); sendState(); }
+    return;
+  }
 
   if (!strcmp(c, "get")) { sendConfig(); sendClock(); sendState(); }
 
@@ -289,11 +403,7 @@ void handleCommand(const char* msg) {
 
   if (saveCfg) { saveDue = millis() + 1500; sendConfig(); }   // flash write batched (sliders send many)
   stateDirty = true;
-  // receipt so the app knows the command arrived
-  if (!d["id"].isNull() && ble.connected()) {
-    char ack[40]; snprintf(ack, sizeof(ack), "{\"t\":\"ack\",\"id\":%lu}", (unsigned long)d["id"].as<uint32_t>());
-    ble.send(ack);
-  }
+
 }
 
 // ---------------- behaviour while idle (pet mode) ---------------------------
@@ -322,7 +432,7 @@ void checkSleep() {
 // Only what changed is sent to the screen: the face sends just the band of rows
 // around the eyes, and still screens (clock, notification, game) are drawn once
 // and then only when their content changes.
-enum Screen : uint8_t { SCR_NONE, SCR_FACE, SCR_NOTIF, SCR_RPS, SCR_SLEEP, SCR_CLOCK };
+enum Screen : uint8_t { SCR_NONE, SCR_FACE, SCR_NOTIF, SCR_RPS, SCR_SLEEP, SCR_CLOCK, SCR_OTA };
 Screen   lastScreen = SCR_NONE;
 uint32_t lastKey = 0;
 int      prevTop = 0, prevBottom = SCREEN_H - 1;
@@ -338,7 +448,10 @@ void flushRows(int y0, int y1) {
 bool drawFrame() {
   uint32_t now = millis();
   Screen scr; uint32_t key = 0;
-  if (notifUntil && now < notifUntil)      { scr = SCR_NOTIF; key = notifSeq; }
+  if (ota.active() || restartAt || (otaScreenUntil && now < otaScreenUntil)) {
+    scr = SCR_OTA; key = ota.percent() + 1000u * (uint32_t)ota.state() + (restartAt ? 7000u : 0u);
+  }
+  else if (notifUntil && now < notifUntil) { scr = SCR_NOTIF; key = notifSeq; }
   else if (rpsUntil && now < rpsUntil)     { scr = SCR_RPS;   key = rpsUntil; }
   else if (mode == MODE_SLEEP)             { scr = SCR_SLEEP; key = now / 80; }      // ~12 fps is plenty
   else if (mode == MODE_CLOCK)             { scr = SCR_CLOCK; key = timeSynced ? (millis() - millisAtSync) / (S.clkSec ? 1000 : 10000) : 0; }
@@ -348,7 +461,11 @@ bool drawFrame() {
   if (scr != SCR_FACE && !changed && key == lastKey) return false;
   lastKey = key;
 
-  if (scr == SCR_NOTIF) { eyes.drawNotification(nApp, nTitle, nMsg, nIcon); }
+  if (scr == SCR_OTA) {
+    int phase = restartAt || ota.state() == Ota::DONE ? 1 : ota.state() == Ota::FAILED ? 2 : 0;
+    eyes.drawOta(ota.percent(), phase, phase == 2 ? ota.error() : "");
+  }
+  else if (scr == SCR_NOTIF) { eyes.drawNotification(nApp, nTitle, nMsg, nIcon); }
   else if (scr == SCR_RPS) { eyes.drawRps(rpsYou, rpsBot, rpsRes); }
   else if (scr == SCR_SLEEP) { eyes.drawSleep(); }
   else if (scr == SCR_CLOCK) {
@@ -394,6 +511,8 @@ void setup() {
 
   delay(800);                                   // time for Serial Monitor to attach
   Serial.printf("\nEMOBOX %s starting\n", FW_VERSION);
+  Serial.println("EMOBOX-FW:" FW_VERSION);     // marker the app looks for in update files
+  bootGuard();
   int rr = (int)esp_reset_reason();
   Serial.printf("[boot] reset reason %d%s\n", rr,
                 rr == ESP_RST_BROWNOUT ? "  << POWER DIP: servos are pulling too much current from USB" :
@@ -401,7 +520,9 @@ void setup() {
   store.load(S);
 
   // Bluetooth first: it needs a big block of memory, the screen buffer comes after
-  if (!ble.begin(S.name)) Serial.println("!! Bluetooth did not start - the phone will not find the robot");
+  bleStarted = ble.begin(S.name);
+  if (!bleStarted) Serial.println("!! Bluetooth did not start - the phone will not find the robot");
+  ble.setOtaSink(otaPacket);
 
   Serial.printf("[screen] starting (free %u bytes, largest block %u bytes)\n",
                 (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
@@ -435,6 +556,25 @@ void setup() {
 void loop() {
   char msg[Link::MAX_MSG];
   while (ble.poll(msg)) handleCommand(msg);
+
+  // ---- firmware update in progress: only this, as fast as possible ----
+  if (ota.active() || restartAt) {
+    bool wasActive = ota.active();
+    if (ota.service()) {
+      if (ota.active()) sendOta(nullptr);                       // progress: next 4 KB please
+      else { sendOta("error", ota.error()); otaScreenUntil = millis() + 6000; }
+    } else if (wasActive && !ota.active()) { sendOta("error", ota.error()); otaScreenUntil = millis() + 6000; }
+    if (ble.takeJustDisconnected() && ota.active() && ble.links() == 0) {
+      ota.abort("phone disconnected"); otaScreenUntil = millis() + 6000;
+    }
+    ble.takeJustConnected();
+    motion.update();                                           // lets the legs finish stopping
+    if (restartAt && (int32_t)(millis() - restartAt) >= 0) { Serial.flush(); ESP.restart(); }
+    uint32_t n2 = millis();
+    if (n2 - lastFrame >= 250) { lastFrame = n2; drawFrame(); } // progress screen, 4x a second
+    return;
+  }
+  confirmBoot();
 
   if (ble.takeJustConnected()) {
     Serial.printf("[BLE] phone connected (%u link%s)\n", ble.links(), ble.links() == 1 ? "" : "s");

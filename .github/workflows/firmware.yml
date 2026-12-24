@@ -1,15 +1,31 @@
-# Compiles the EMOBOX robot firmware for the ESP32-C3 with the real Espressif compiler,
-# on both ESP32 core 3.x and 4.x, so a broken change is caught before you upload it.
-# The ready-to-flash .bin files appear under "Artifacts" of each run.
+# EMOBOX robot firmware:
+#  1. runs the firmware on a PC with simulated hardware (screen, servos, Bluetooth,
+#     flash, firmware update with lost/doubled packets, rollback) - 77 checks
+#  2. compiles it with the real Espressif compiler on ESP32 core 3.x and 4.x
+#  3. on main: publishes the .bin as a GitHub release "fw-<version>-build-<N>",
+#     which the phone app offers as a robot update (Settings > Robot software)
 name: Build EMOBOX firmware
 
 on:
   workflow_dispatch:
   push:
-    paths: ['EMOBOX_Firmware/**', 'EMOBOX_DisplayTest/**', '.github/workflows/firmware.yml']
+    paths: ['EMOBOX_Firmware/**', 'EMOBOX_DisplayTest/**', 'tests/firmware_host/**', '.github/workflows/firmware.yml']
+
+permissions:
+  contents: write      # publish the firmware release
 
 jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get ArduinoJson 7
+        run: git clone -q --depth 1 --branch v7.4.2 https://github.com/bblanchon/ArduinoJson.git .deps/ArduinoJson
+      - name: Run firmware on simulated hardware (4 seeds x 2 screen modes)
+        run: tests/firmware_host/run.sh
+
   firmware:
+    needs: host-tests
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -34,6 +50,21 @@ jobs:
           arduino-cli compile --fqbn esp32:esp32:esp32c3:CDCOnBoot=cdc --warnings default \
             --output-dir out/EMOBOX_Firmware EMOBOX_Firmware
 
+      - name: Check the update file (size, chip, version marker)
+        run: |
+          BIN=out/EMOBOX_Firmware/EMOBOX_Firmware.ino.bin
+          VER=$(sed -n 's/^#define FW_VERSION "\(.*\)"/\1/p' EMOBOX_Firmware/config.h)
+          python3 - "$BIN" "$VER" <<'PY'
+          import sys
+          b = open(sys.argv[1], 'rb').read(); ver = sys.argv[2]
+          slot = 0x140000                                   # "Default 4MB with spiffs" update slot
+          print(f"firmware {ver}: {len(b)} bytes ({len(b)*100//slot}% of the update slot)")
+          assert b[0] == 0xE9, "not an ESP32 image"
+          assert b[12] | (b[13] << 8) == 5, "not built for the ESP32-C3"
+          assert f"EMOBOX-FW:{ver}".encode() in b, "version marker missing"
+          assert len(b) <= slot - 64 * 1024, "too big: leave 64 KB headroom in the update slot"
+          PY
+
       - name: Compile display test
         run: |
           arduino-cli compile --fqbn esp32:esp32:esp32c3:CDCOnBoot=cdc \
@@ -43,3 +74,24 @@ jobs:
         with:
           name: EMOBOX-firmware-core-${{ matrix.core }}
           path: out/**/*.bin
+
+  publish:
+    needs: firmware
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: EMOBOX-firmware-core-3.3.13
+          path: fw
+      - name: Publish firmware release for the app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(sed -n 's/^#define FW_VERSION "\(.*\)"/\1/p' EMOBOX_Firmware/config.h)
+          cp fw/EMOBOX_Firmware/EMOBOX_Firmware.ino.bin "EMOBOX-firmware-$VER.bin"
+          TAG="fw-$VER-build-${{ github.run_number }}"
+          NOTE="EMOBOX robot firmware $VER (build ${{ github.run_number }}). Update from the app: Settings > Robot software. Or flash by USB with Arduino IDE."
+          # --latest=false: the app's own updater looks for app releases, keep those 'latest'
+          gh release create "$TAG" "EMOBOX-firmware-$VER.bin" --title "Robot firmware $VER (build ${{ github.run_number }})" --notes "$NOTE" --latest=false

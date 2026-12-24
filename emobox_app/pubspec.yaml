@@ -1,7 +1,7 @@
 name: emobox_app
 description: Companion app for the EMOBOX desk robot.
 publish_to: 'none'
-version: 2.1.0+3
+version: 2.2.0+4
 
 environment:
   sdk: '>=3.6.0 <4.0.0'
@@ -12,6 +12,7 @@ dependencies:
   flutter_blue_plus: ^2.0.0
   permission_handler: ^13.0.0
   shared_preferences: ^2.3.0
+  crypto: ^3.0.6
 
 dev_dependencies:
   flutter_test:

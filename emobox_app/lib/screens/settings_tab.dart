@@ -7,8 +7,9 @@ import '../theme.dart';
 import '../updates.dart';
 import 'alerts_page.dart';
 import 'clock_section.dart';
+import 'robot_update_section.dart';
 
-const appVersion = '2.1.0';
+const appVersion = '2.2.0';
 
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
@@ -227,6 +228,8 @@ class _SettingsTabState extends State<SettingsTab> with WidgetsBindingObserver {
                 ]),
               ]),
             ),
+            const SectionTitle('Robot software'),
+            const RobotUpdateSection(),
             if (upd.supported) ...[
               const SectionTitle('App updates'),
               GlowCard(
@@ -236,12 +239,19 @@ class _SettingsTabState extends State<SettingsTab> with WidgetsBindingObserver {
                     contentPadding: EdgeInsets.zero,
                     secondary: const Icon(Icons.system_update),
                     title: const Text('Update automatically'),
-                    subtitle: const Text('Checks every 6 hours and installs new versions by itself',
+                    subtitle: const Text('Checks every hour and installs new versions by itself',
                         style: TextStyle(color: Emo.muted)),
                     value: upd.enabled,
                     onChanged: upd.setEnabled,
                   ),
                   Text(upd.status.isEmpty ? '–' : upd.status, style: const TextStyle(color: Emo.muted, fontSize: 13)),
+                  if (upd.progress >= 0 && upd.progress < 100) ...[
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(value: upd.progress / 100, minHeight: 6),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   if (!upd.canInstall) ...[
                     const Text('One time: allow EMOBOX to install its own updates.',

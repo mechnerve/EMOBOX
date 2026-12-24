@@ -4,7 +4,7 @@
 // ============================================================================
 #pragma once
 
-#define FW_VERSION "2.1.0"
+#define FW_VERSION "2.2.0"
 
 // ---------------- Pins (ESP32-C3 Super Mini) --------------------------------
 // Display: 1.28" round GC9A01, 7 pins: VCC GND SCL SDA DC CS RST
@@ -46,6 +46,7 @@ static const int8_t SERVO_DIR[4] = { 1, 1, 1, 1 };
 #define BLE_SERVICE_UUID "6e7b0001-5d1e-4c6a-9a43-454d4f424f58"
 #define BLE_CMD_UUID     "6e7b0002-5d1e-4c6a-9a43-454d4f424f58"   // phone -> robot (write)
 #define BLE_STATE_UUID   "6e7b0003-5d1e-4c6a-9a43-454d4f424f58"   // robot -> phone (notify)
+#define BLE_OTA_UUID     "6e7b0004-5d1e-4c6a-9a43-454d4f424f58"   // phone -> robot firmware update data
 
 // ---------------- Display ---------------------------------------------------
 #define SCREEN_W 240

@@ -1,0 +1,398 @@
+// Host test bench for EMOBOX firmware: runs the real .ino logic with simulated hardware.
+#include "fw.cpp"   // the firmware sketch, copied in by the build script
+
+uint32_t g_ms = 0;
+int g_pins[64];
+SerialSim Serial;
+EspSim ESP;
+std::vector<std::string> g_frames;
+std::string g_ops;
+std::vector<uint8_t> g_flashImage; bool g_updateEndOk = true; int g_updateWriteFailAt = -1; UpdateClass Update;
+uint32_t g_slotSize = 0x140000; esp_ota_img_states_t g_runState = ESP_OTA_IMG_VALID; int g_markedValid = 0, g_bootSwitched = 0; bool g_otherValid = true;
+esp_reset_reason_t g_resetReason = ESP_RST_POWERON;
+bool g_gfxBeginOk = true; std::pair<int,int> g_lastBand; bool g_bufferOk = true; bool g_directDraw = false;
+int g_servo[4] = {90, 90, 90, 90}, g_servoAttached = 0, g_servoWrites = 0;
+std::map<std::string, std::vector<uint8_t>> g_nvs;
+std::vector<std::string> g_sent;
+int g_conns = 0;
+std::string g_advName;
+bool g_advertising = false;
+std::vector<NimBLECharacteristic*> g_chars;
+NimBLEServer* g_server = nullptr;
+
+// ---- battery pin scenarios ----
+static int adcMode = 0;            // 0 floating, 1 battery 3.9 V, 2 battery 3.3 V (empty), 3 grounded
+static uint32_t adcFloating(uint8_t) { return rand() % 1600; }   // jumpy, like a pin with nothing on it
+static uint32_t adcFn(uint8_t p) {
+  switch (adcMode) {
+    case 0: return adcFloating(p);
+    case 1: return 1950 + rand() % 8;           // 3.90 V / 2
+    case 2: return 1640 + rand() % 8;           // 3.28 V / 2
+    default: return rand() % 3;
+  }
+}
+uint32_t (*g_adc)(uint8_t) = adcFn;
+
+// ---- helpers ----
+static int fails = 0, passes = 0;
+#define CHECK(cond, msg) do { if (cond) { passes++; printf("  PASS  %s\n", msg); } else { fails++; printf("  FAIL  %s\n", msg); } } while (0)
+
+static void run(uint32_t ms) {                  // run loop() for ms of simulated time
+  uint32_t end = g_ms + ms;
+  while (g_ms < end) { loop(); g_ms += 4; }
+}
+static NimBLECharacteristic* chr(const char* uuid) { for (auto c : g_chars) if (c->uuid == uuid) return c; return nullptr; }
+static void phoneConnect() { g_conns++; NimBLEConnInfo i; g_server->cb->onConnect(g_server, i); }
+static void phoneDisconnect() { g_conns--; NimBLEConnInfo i; g_server->cb->onDisconnect(g_server, i, 0x13); }
+static void phoneWrite(const char* json) {
+  auto c = chr(BLE_CMD_UUID); c->value = json; NimBLEConnInfo i; c->cb->onWrite(c, i);
+}
+static JsonDocument lastOf(const char* t) {     // most recent message of type t sent to the phone
+  JsonDocument d;
+  for (int i = (int)g_sent.size() - 1; i >= 0; i--) {
+    JsonDocument x; if (deserializeJson(x, g_sent[i])) continue;
+    if (x["t"] == t) return x;
+  }
+  return d;
+}
+static int distinctFrames(size_t from) {
+  std::vector<std::string> v(g_frames.begin() + from, g_frames.end());
+  std::sort(v.begin(), v.end()); return (int)(std::unique(v.begin(), v.end()) - v.begin());
+}
+
+
+// ---- firmware update: a simulated phone app (same protocol as lib/ota_transfer.dart) ----
+static uint32_t crcOf(const std::vector<uint8_t>& v) { return crc32Update(0, v.data(), v.size()); }
+static std::vector<uint8_t> makeImage(size_t n, unsigned seed) {
+  std::vector<uint8_t> v(n); srand(seed); for (auto& b : v) b = rand() & 255; v[0] = 0xE9;
+  const char* mark = "EMOBOX-FW:9.9.9"; memcpy(v.data() + 300, mark, strlen(mark)); return v;
+}
+static void otaWrite(const uint8_t* d, size_t n) {
+  auto c = chr(BLE_OTA_UUID); c->value.assign((const char*)d, n); NimBLEConnInfo i; c->cb->onWrite(c, i);
+}
+static JsonDocument lastOta(size_t from) {
+  JsonDocument d;
+  for (size_t i = from; i < g_sent.size(); i++) { JsonDocument x; if (!deserializeJson(x, g_sent[i]) && x["t"] == "ota") d = x; }
+  return d;
+}
+// returns the final "s" from the robot ("done" / "error" / "timeout")
+static std::string phoneSendsFirmware(const std::vector<uint8_t>& img, int lossPct, int dupPct, int payload = 240,
+                                      uint32_t crc = 0xFFFFFFFF, int* resends = nullptr) {
+  size_t mark = g_sent.size();
+  char cmd[96]; snprintf(cmd, sizeof cmd, "{\"c\":\"ota_begin\",\"size\":%zu,\"crc\":%u}", img.size(), crc == 0xFFFFFFFF ? crcOf(img) : crc);
+  phoneWrite(cmd); run(20);
+  JsonDocument r = lastOta(mark);
+  if (r["s"] != "ready") return std::string("error:") + (const char*)(r["msg"] | "");
+  uint32_t ok = 0; int stalls = 0;
+  while (ok < img.size()) {
+    uint32_t end = std::min<uint32_t>(ok + 4096, img.size());
+    size_t m2 = g_sent.size();                         // listen from the start of the window
+    for (uint32_t off = ok; off < end; off += payload) {
+      size_t n = std::min<size_t>(payload, end - off);
+      std::vector<uint8_t> pkt(4 + n);
+      pkt[0] = off; pkt[1] = off >> 8; pkt[2] = off >> 16; pkt[3] = off >> 24;
+      memcpy(pkt.data() + 4, img.data() + off, n);
+      if (rand() % 100 < lossPct) { if (resends) (*resends)++; continue; }    // lost on the air
+      otaWrite(pkt.data(), pkt.size());
+      if (rand() % 100 < dupPct) otaWrite(pkt.data(), pkt.size());           // sent twice
+      if (rand() % 4 == 0) run(4);                                           // robot loop runs in between
+    }
+    uint32_t waited = 0; bool got = false;
+    while (waited < 6000) {
+      run(8); waited += 8;
+      JsonDocument a = lastOta(m2);
+      if (!a.isNull()) {
+        if (a["s"] == "error") return std::string("error:") + (const char*)(a["msg"] | "");
+        if ((uint32_t)a["ok"] > ok || a["ok"] == (uint32_t)img.size()) { ok = a["ok"]; got = true; break; }
+      }
+    }
+    if (!got) {                                                              // like the app: ask for status
+      if (++stalls > 20) return "timeout";
+      size_t m3 = g_sent.size(); phoneWrite("{\"c\":\"ota_status\"}"); run(50);
+      JsonDocument a = lastOta(m3);
+      if (!a.isNull() && a["s"] == "error") return std::string("error:") + (const char*)(a["msg"] | "");
+      if (!a.isNull()) ok = a["ok"] | ok;
+    }
+  }
+  size_t m4 = g_sent.size();
+  phoneWrite("{\"c\":\"ota_end\"}"); run(50);
+  JsonDocument e = lastOta(m4);
+  if (e["s"] == "done") return "done";
+  return std::string("error:") + (const char*)(e["msg"] | "");
+}
+
+int main(int argc, char** argv) {
+  srand(argc > 1 ? atoi(argv[1]) : 7);
+  if (argc > 2 && !strcmp(argv[2], "nobuffer")) { g_bufferOk = false; g_directDraw = true; printf("** simulating: NOT enough memory for the screen buffer\n"); }
+  printf("== boot\n");
+  adcMode = 0;
+  setup();
+  CHECK(g_advertising && g_advName == "EMOBOX", "Bluetooth advertising as \"EMOBOX\"");
+  run(90000);
+  CHECK(mode == MODE_PET, "stays awake (no battery logic any more)");
+  size_t f0 = g_frames.size(); run(6000);
+  CHECK(distinctFrames(f0) >= 30, "eyes keep moving: 30+ different pictures in 6 s");
+  printf("     (%d different frames out of %zu)\n", distinctFrames(f0), g_frames.size() - f0);
+
+  printf("== phone connects\n");
+  g_sent.clear(); phoneConnect(); run(200);
+  CHECK(!lastOf("cfg").isNull() && !lastOf("state").isNull(), "robot sends settings + state on connect");
+  CHECK(lastOf("state")["bat"] == -1, "state reports bat = -1 (no battery reading)");
+
+  printf("== app commands\n");
+  phoneWrite("{\"c\":\"time\",\"t\":1766150000,\"tz\":330}");
+  phoneWrite("{\"c\":\"get\"}"); run(100);
+  CHECK(timeSynced, "time sync accepted");
+  phoneWrite("{\"c\":\"eyes\",\"col\":\"#FF5AA0\"}"); run(100);
+  CHECK(S.eyeColor == 0xFF5AA0 && lastOf("cfg")["col"] == "#FF5AA0", "eye colour changes and is echoed back");
+  phoneWrite("{\"c\":\"eyes\",\"size\":120,\"bright\":50}"); run(100);
+  CHECK(S.eyeSize == 120 && S.bright == 50 && lastOf("cfg")["size"] == 120, "eye size + brightness change");
+  phoneWrite("{\"c\":\"mood\",\"v\":\"happy\",\"ms\":15000}"); run(100);
+  CHECK(lastOf("state")["mood"] == "happy", "mood -> happy");
+  phoneWrite("{\"c\":\"mood\",\"v\":\"love\",\"ms\":3000}"); run(250);
+  CHECK((g_frames.back() + g_ops).find(";C") != std::string::npos, "love mood draws hearts");
+  run(3500);
+  CHECK(eyes.mood() == M_NEUTRAL, "timed mood returns to neutral");
+  phoneWrite("{\"c\":\"mode\",\"v\":\"clock\"}"); run(200);
+  CHECK(lastOf("state")["mode"] == "clock" && (g_frames.back()+g_ops).find("txt:") != std::string::npos, "clock mode shows the time");
+  phoneWrite("{\"c\":\"mode\",\"v\":\"pet\"}"); run(100);
+
+  int writes0 = g_servoWrites;
+  phoneWrite("{\"c\":\"move\",\"v\":\"fwd\",\"n\":2}"); run(500);
+  CHECK(motion.busy() && g_servoWrites > writes0 && g_servoAttached == 4, "walk forward drives all 4 servos");
+  run(4000);
+  CHECK(!motion.busy(), "walk finishes by itself");
+  run(2000);
+  CHECK(g_servoAttached == 0, "servos are released (no buzzing) after moving");
+  phoneWrite("{\"c\":\"move\",\"v\":\"dance\"}"); run(300);
+  CHECK(motion.busy(), "dance starts");
+  phoneWrite("{\"c\":\"move\",\"v\":\"stop\"}"); run(100);
+  CHECK(!motion.walking(), "stop works (legs then glide back to standing)");
+
+  phoneWrite("{\"c\":\"notify\",\"app\":\"WhatsApp\",\"title\":\"Ravi\",\"msg\":\"Are you coming to the lab today?\",\"icon\":\"W\"}");
+  run(300);
+  CHECK((g_frames.back()+g_ops).find("txt:Ravi") != std::string::npos, "notification appears on screen");
+  run(9000);
+  CHECK(g_frames.back().find("txt:Ravi") == std::string::npos, "notification goes away after 8 s");
+
+  g_sent.clear();
+  phoneWrite("{\"c\":\"rps\",\"v\":\"rock\"}"); run(200);
+  JsonDocument ev; for (auto& s : g_sent) { JsonDocument x; deserializeJson(x, s); if (x["t"] == "ev") ev = x; }
+  CHECK(ev["e"] == "rps" && !ev["bot"].isNull() && !ev["res"].isNull(), "rock-paper-scissors answers with result");
+  { std::string f = g_frames.back() + g_ops;
+    CHECK(f.find("txt:YOU") != std::string::npos && f.find("txt:ME") != std::string::npos, "game screen shows both hands (you / me)");
+    CHECK(f.find("txt:ROCK") == std::string::npos && f.find("txt:PAPER") == std::string::npos && f.find("txt:SCISSORS") == std::string::npos
+          && f.find("txt:I pick") == std::string::npos, "game picks are drawn as hand icons, not words");
+    int tris = 0; for (size_t q = 0; (q = f.find(";T", q)) != std::string::npos; q++) tris++;
+    CHECK(tris >= 20, "hand icons are drawn shapes"); }
+  run(4000);
+
+  phoneWrite("{\"c\":\"set\",\"sleep\":2,\"idle\":true,\"auto\":false,\"speed\":3,\"nsec\":5}"); run(100);
+  CHECK(S.sleepMin == 2 && S.walkSpeed == 3 && S.notifSec == 5 && lastOf("cfg")["sleep"] == 2, "settings change and are echoed");
+  phoneWrite("{\"c\":\"trim\",\"i\":0,\"v\":7}"); run(20);
+  CHECK(g_servo[0] < 97, "trim glides (no jump)");
+  run(300);
+  CHECK(g_servo[0] == 97, "trim reaches 90 + 7 smoothly");
+  phoneWrite("{\"c\":\"trim\",\"i\":-1,\"save\":true}"); run(50);
+  { Settings t; store.load(t); CHECK(t.trim[0] != 7, "flash write is delayed (sliders don't hammer flash)"); }
+  run(1600);
+  { Settings t; store.load(t); CHECK(t.trim[0] == 7 && t.sleepMin == 2 && t.eyeColor == 0xFF5AA0, "settings saved to flash (survive power off)"); }
+
+  printf("== hold to walk\n");
+  phoneWrite("{\"c\":\"move\",\"v\":\"fwd\",\"n\":30,\"hold\":true}"); run(1500);
+  phoneWrite("{\"c\":\"move\",\"v\":\"fwd\",\"n\":30,\"hold\":true}"); run(1500);
+  CHECK(motion.walking(), "keeps walking while the app repeats 'hold'");
+  run(4500);
+  CHECK(!motion.walking(), "stops by itself 4 s after the app goes quiet (safety)");
+  run(3000);
+  printf("== receipts and partial screen updates\n");
+  g_sent.clear(); phoneWrite("{\"c\":\"get\",\"id\":42}"); run(100);
+  { bool acked=false; for (auto& m : g_sent) if (m.find("\"ack\"") != std::string::npos && m.find("42") != std::string::npos) acked=true;
+    CHECK(acked, "command with id gets a receipt (ack)"); }
+  run(500);
+  CHECK(g_lastBand.second - g_lastBand.first < 200, "face updates only the eye band, not the whole screen");
+  printf("     (band rows %d..%d)\n", g_lastBand.first, g_lastBand.second);
+  phoneWrite("{\"c\":\"mode\",\"v\":\"clock\"}"); run(100);
+  size_t fc = g_frames.size(); run(3000);
+  CHECK(g_frames.size() - fc <= 4, "clock redraws once per second, not 30 times");
+  phoneWrite("{\"c\":\"mode\",\"v\":\"pet\"}"); run(100);
+  phoneWrite("{\"c\":\"mood\",\"v\":\"angry\",\"ms\":5000}"); run(40);
+  CHECK(eyes.mood() == M_ANGRY, "new mood reported straight away");
+  printf("== sleep timer (2 min) and wake-up\n");
+  run(125000);
+  CHECK(mode == MODE_SLEEP, "falls asleep after 2 min without commands");
+  CHECK(g_frames.back().find("txt:z") != std::string::npos, "sleeping face shown");
+  phoneWrite("{\"c\":\"mood\",\"v\":\"happy\"}"); run(200);
+  CHECK(mode == MODE_PET, "any app command wakes it up");
+  phoneWrite("{\"c\":\"set\",\"sleep\":10}"); run(50);
+
+  printf("== bad / odd input\n");
+  phoneWrite("not json"); phoneWrite("{\"c\":\"nope\"}"); phoneWrite("{\"c\":\"eyes\",\"size\":999}"); run(100);
+  CHECK(S.eyeSize == 130, "out-of-range values are clamped, junk ignored");
+  for (int i = 0; i < 20; i++) phoneWrite("{\"c\":\"look\",\"x\":0.5,\"y\":0.2}");
+  run(100);
+  CHECK(true, "20 commands in a burst do not crash");
+
+  printf("== message sizes\n");
+  bool allOk = true; size_t biggest = 0;
+  for (auto& s : g_sent) { JsonDocument x; if (deserializeJson(x, s)) allOk = false; biggest = std::max(biggest, s.size()); }
+  CHECK(allOk, "every message to the phone is valid JSON");
+  CHECK(biggest <= 240, "every message fits in one Bluetooth packet");
+  printf("     (largest %zu bytes)\n", biggest);
+
+  printf("== two links (app + background notification service), one disconnects\n");
+  phoneConnect(); run(100); phoneDisconnect(); run(100);
+  CHECK(ble.connected(), "robot stays connected while the other link is still up");
+  phoneDisconnect(); run(100);
+  CHECK(!ble.connected(), "fully disconnected after both links close");
+
+  printf("== factory reset\n");
+  phoneWrite("{\"c\":\"factory\"}"); run(50);
+  { Settings t; store.load(t); CHECK(ESP.restarted && t.eyeColor == 0x33E0FF, "factory reset clears settings and restarts"); }
+
+
+  // ---- clock options ----
+  {
+    printf("== clock styles\n");
+    phoneConnect(); run(300);
+    phoneWrite("{\"c\":\"eyes\",\"col\":\"#33E0FF\",\"bright\":85}"); run(100);
+    phoneWrite("{\"c\":\"time\",\"t\":1766584800,\"tz\":330}"); run(100);   // 24 Dec 2025 19:30 IST
+    const char* styles[] = {"digital", "classic", "minimal", "ring"};
+    for (int st = 0; st < 4; st++) {
+      char cmd[96]; snprintf(cmd, sizeof cmd, "{\"c\":\"clock\",\"style\":%d,\"show\":true}", st);
+      phoneWrite(cmd); run(300);
+      std::string f = g_directDraw ? g_ops : g_frames.back();
+      char nm[64]; snprintf(nm, sizeof nm, "/tmp/frames/clock_%d_%s.txt", st, styles[st]);
+      FILE* o = fopen(nm, "w"); if (o) { fputs(f.c_str(), o); fclose(o); }
+      char msg[80]; snprintf(msg, sizeof msg, "clock style %d (%s) draws", st, styles[st]);
+      bool ok = mode == MODE_CLOCK && f.size() > 50;
+      if (st == 1) ok = ok && f.find("txt:12") != std::string::npos;               // classic has numerals
+      if (st == 0) ok = ok && f.find("txt:7:30") != std::string::npos && f.find("txt:PM") != std::string::npos;
+      CHECK(ok, msg);
+    }
+    JsonDocument k = lastOf("clk");
+    CHECK(k["style"] == 3, "robot reports clock options back to the app");
+    phoneWrite("{\"c\":\"clock\",\"style\":0,\"h24\":true,\"sec\":false,\"date\":false,\"col\":\"#FFD23F\"}"); run(300);
+    { std::string f = g_directDraw ? g_ops : g_frames.back();
+      CHECK(f.find("txt:19:30") != std::string::npos && f.find("txt:PM") == std::string::npos && f.find("DEC") == std::string::npos, "24-hour, no seconds, no date respected"); }
+    size_t fc = g_frames.size(); run(30000);
+    CHECK(g_frames.size() - fc <= 4, "without seconds the clock redraws only every 10 s");
+    run(2000);
+    Settings t2; store.load(t2);
+    CHECK(t2.clkStyle == 0 && t2.clk24 && !t2.clkSec && !t2.clkDate && t2.clkCol == 0xFFD23F, "clock options saved in flash");
+    phoneWrite("{\"c\":\"clock\",\"col\":\"\"}"); run(2000); store.load(t2);
+    CHECK(t2.clkCol == 0, "clock colour can go back to eye colour");
+    phoneWrite("{\"c\":\"clock\",\"style\":9}"); run(100);
+    CHECK(S.clkStyle == 3, "bad style number is clamped");
+    // game frames for the preview pictures
+    const char* picks[] = {"rock", "paper", "scissors"};
+    for (int i = 0; i < 3; i++) {
+      char cmd[64]; snprintf(cmd, sizeof cmd, "{\"c\":\"rps\",\"v\":\"%s\"}", picks[i]);
+      phoneWrite(cmd); run(200);
+      char nm[64]; snprintf(nm, sizeof nm, "/tmp/frames/rps_%s_%s_%s.txt", rpsYou, rpsBot, rpsRes);
+      FILE* o = fopen(nm, "w"); if (o) { fputs((g_directDraw ? g_ops : g_frames.back()).c_str(), o); fclose(o); }
+      run(4000);
+    }
+    phoneWrite("{\"c\":\"clock\",\"style\":1,\"h24\":false,\"sec\":true,\"date\":true}"); run(2000);
+  }
+
+  // ---- firmware update over Bluetooth ----
+  {
+    printf("== firmware update from the app\n");
+    if (!ble.connected()) { phoneConnect(); run(200); }
+    { phoneWrite("{\"c\":\"get\"}"); run(50); JsonDocument c = lastOf("cfg");
+      CHECK(c["ota"] == 0x140000, "robot tells the app it can be updated (update slot size)"); }
+    CHECK(chr(BLE_OTA_UUID) != nullptr, "update data channel exists");
+    phoneWrite("{\"c\":\"ota_status\",\"id\":777}"); run(20);
+    CHECK(lastOf("ack")["id"] == 777, "update commands get a receipt too (no false 'link problem')");
+
+    auto img = makeImage(612345, 3);
+    ESP.restarted = false;
+    std::string r = phoneSendsFirmware(img, 0, 0);
+    printf("     result: %s, flash %zu of %zu bytes\n", r.c_str(), g_flashImage.size(), img.size());
+    CHECK(r == "done" && g_flashImage == img, "clean update: every byte arrives in flash in order");
+    CHECK(otaFresh(), "robot remembers it was just updated (for the safety check)");
+    run(300);
+    { std::string f = g_directDraw ? g_ops : g_frames.back();
+      CHECK(f.find("txt:UPDATED") != std::string::npos, "screen shows UPDATED"); }
+    run(2000);
+    CHECK(ESP.restarted, "robot restarts into the new firmware");
+    restartAt = 0; ESP.restarted = false; run(100);
+
+    int lost = 0;
+    auto img2 = makeImage(250000, 9);
+    r = phoneSendsFirmware(img2, 3, 3, 240, 0xFFFFFFFF, &lost);
+    CHECK(r == "done" && g_flashImage == img2, "3% packets lost + 3% doubled: still a perfect copy");
+    printf("     (%d packets were dropped and resent)\n", lost);
+    restartAt = 0; run(100);
+
+    auto img3 = makeImage(80000, 4);
+    r = phoneSendsFirmware(img3, 0, 0, 16);                     // phone stuck at the smallest packet size
+    CHECK(r == "done" && g_flashImage == img3, "works with tiny 20-byte Bluetooth packets too");
+    restartAt = 0; run(100);
+
+    ESP.restarted = false;
+    r = phoneSendsFirmware(img3, 0, 0, 240, 12345);
+    CHECK(r.rfind("error:checksum", 0) == 0 && !restartAt, "damaged file (wrong checksum) is refused, old firmware kept");
+    run(300);
+    { std::string f = g_directDraw ? g_ops : g_frames.back(); CHECK(f.find("UPDATE FAILED") != std::string::npos, "screen says UPDATE FAILED"); }
+    run(7000);
+
+    auto bad = img3; bad[0] = 0x00;
+    r = phoneSendsFirmware(bad, 0, 0);
+    CHECK(r.rfind("error:", 0) == 0 && !restartAt, "file that is not ESP32 firmware is refused");
+    run(7000);
+
+    r = phoneSendsFirmware(makeImage(0x140000 + 1, 5), 0, 0);
+    CHECK(r.rfind("error:", 0) == 0, "file bigger than the update slot is refused before sending");
+
+    g_updateWriteFailAt = 30000;
+    r = phoneSendsFirmware(img3, 0, 0);
+    CHECK(r.rfind("error:", 0) == 0 && !restartAt, "flash write error is reported, no restart");
+    g_updateWriteFailAt = -1; run(7000);
+
+    // phone goes quiet in the middle
+    { size_t m = g_sent.size();
+      char cmd[80]; snprintf(cmd, sizeof cmd, "{\"c\":\"ota_begin\",\"size\":%zu,\"crc\":%u}", img3.size(), crcOf(img3));
+      phoneWrite(cmd); run(20);
+      std::vector<uint8_t> pkt(244, 0); pkt[4] = 0xE9; otaWrite(pkt.data(), pkt.size()); run(100);
+      phoneWrite("{\"c\":\"mood\",\"v\":\"angry\"}"); run(50);
+      CHECK(ota.active() && eyes.mood() != M_ANGRY, "other commands are ignored while updating");
+      run(31000);
+      JsonDocument a = lastOta(m);
+      CHECK(!ota.active() && a["s"] == "error", "update gives up after 30 s of silence and says why"); }
+    run(7000);
+
+    // phone disconnects in the middle
+    { char cmd[80]; snprintf(cmd, sizeof cmd, "{\"c\":\"ota_begin\",\"size\":%zu,\"crc\":%u}", img3.size(), crcOf(img3));
+      phoneWrite(cmd); run(20);
+      while (g_conns > 0) phoneDisconnect();
+      run(100);
+      CHECK(!ota.active() && !restartAt, "update is cancelled if the phone disconnects (old firmware kept)");
+      phoneConnect(); run(7000); }
+
+    // no update slot (flashed with a 'no OTA' partition scheme)
+    g_slotSize = 0;
+    r = phoneSendsFirmware(img3, 0, 0);
+    CHECK(r.find("USB") != std::string::npos, "no update slot: app is told to flash once by USB");
+    g_slotSize = 0x140000; run(7000);
+
+    // safety after an update
+    bootConfirmed = false; g_runState = ESP_OTA_IMG_PENDING_VERIFY; g_markedValid = 0; setOtaFresh(true);
+    run(200);
+    CHECK(g_markedValid == 1 && !otaFresh(), "new firmware is confirmed once it runs fine with Bluetooth");
+    setOtaFresh(true); g_bootSwitched = 0; ESP.restarted = false; rtcMagic = 0;
+    g_resetReason = ESP_RST_PANIC; bootGuard(); bootGuard();
+    CHECK(g_bootSwitched == 0, "one or two crashes: no rollback yet");
+    bootGuard();
+    CHECK(g_bootSwitched == 1 && ESP.restarted, "3 crashes in a row after an update: goes back to the old firmware");
+    setOtaFresh(false); g_bootSwitched = 0; ESP.restarted = false; rtcCrashes = 0;
+    bootGuard(); bootGuard(); bootGuard();
+    CHECK(g_bootSwitched == 0, "crashes without a recent update never switch firmware");
+    g_resetReason = ESP_RST_POWERON; rtcCrashes = 0;
+    phoneWrite("{\"c\":\"mood\",\"v\":\"happy\"}"); run(100);
+    CHECK(eyes.mood() == M_HAPPY, "robot works normally again after the update tests");
+  }
+  printf("\n%d passed, %d failed\n", passes, fails);
+  return fails ? 1 : 0;
+}

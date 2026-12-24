@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../bot_link.dart';
+import '../robot_updates.dart';
 import '../theme.dart';
 import '../updates.dart';
 import 'dashboard_tab.dart';
 import 'face_tab.dart';
 import 'move_tab.dart';
 import 'play_tab.dart';
+import 'robot_update_section.dart';
 import 'settings_tab.dart';
 
 class HomeShell extends StatefulWidget {
@@ -24,13 +26,15 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     AppUpdates.instance.refresh();
+    RobotUpdates.instance.check();
+    WidgetsBinding.instance.addPostFrameCallback((_) => AppUpdates.instance.askNotificationsOnce());
   }
 
   @override
   Widget build(BuildContext context) {
     const tabs = [DashboardTab(), FaceTab(), MoveTab(), PlayTab(), SettingsTab()];
     return ListenableBuilder(
-      listenable: Listenable.merge([link, AppUpdates.instance]),
+      listenable: Listenable.merge([link, AppUpdates.instance, RobotUpdates.instance]),
       builder: (context, _) {
         return Scaffold(
           appBar: AppBar(
@@ -72,6 +76,8 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Widget _banner() {
+    final ru = RobotUpdates.instance;
+    if (ru.busy) return const SizedBox(width: double.infinity); // the update dialog says it all
     if (link.status == LinkStatus.reconnecting) {
       return _Banner(
         color: Emo.amber,
@@ -92,6 +98,15 @@ class _HomeShellState extends State<HomeShell> {
           await link.disconnect();
           if (d != null) await link.connect(d);
         },
+      );
+    }
+    if (ru.available && link.canUpdateOverBluetooth) {
+      return _Banner(
+        color: Emo.cyan,
+        icon: Icons.memory,
+        text: 'New robot software ${ru.latestVersion} is ready.',
+        action: 'Update',
+        onAction: () => showRobotUpdate(context),
       );
     }
     if (AppUpdates.instance.ready) {

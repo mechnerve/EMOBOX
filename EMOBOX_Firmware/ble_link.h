@@ -26,6 +26,9 @@ class Link : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks 
     NimBLEService* svc = server_->createService(BLE_SERVICE_UUID);
     cmd_ = svc->createCharacteristic(BLE_CMD_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
     cmd_->setCallbacks(this);
+    // firmware update data (see ota.h): write-without-response for speed, write also allowed
+    ota_ = svc->createCharacteristic(BLE_OTA_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+    ota_->setCallbacks(this);
     state_ = svc->createCharacteristic(BLE_STATE_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
     state_->setValue("{}");
     svc->start();
@@ -69,6 +72,7 @@ class Link : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks 
 
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
     NimBLEAttValue v = c->getValue();
+    if (c == ota_) { if (otaSink_) otaSink_(v.data(), v.length()); return; }
     char buf[MAX_MSG];
     size_t n = min((size_t)v.length(), (size_t)MAX_MSG - 1);
     memcpy(buf, v.data(), n);
@@ -86,6 +90,9 @@ class Link : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks 
     }
   }
 
+  // where firmware-update packets go (called in the Bluetooth task)
+  void setOtaSink(void (*fn)(const uint8_t*, size_t)) { otaSink_ = fn; }
+
   bool takeJustConnected() { bool j = justConnected_; justConnected_ = false; return j; }
   bool takeJustDisconnected() { bool j = justDisconnected_; justDisconnected_ = false; return j; }
   unsigned links() const { return conns_; }
@@ -94,6 +101,8 @@ class Link : public NimBLEServerCallbacks, public NimBLECharacteristicCallbacks 
   NimBLEServer*         server_ = nullptr;
   NimBLECharacteristic* cmd_ = nullptr;
   NimBLECharacteristic* state_ = nullptr;
+  NimBLECharacteristic* ota_ = nullptr;
+  void (*otaSink_)(const uint8_t*, size_t) = nullptr;
   QueueHandle_t         queue_ = nullptr;
   static const uint8_t  MAX_LINKS = 3;
   volatile uint8_t      conns_ = 0;

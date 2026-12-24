@@ -5,6 +5,8 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class AppUpdates extends ChangeNotifier {
   AppUpdates._();
@@ -17,6 +19,7 @@ class AppUpdates extends ChangeNotifier {
   bool ready = false;
   String status = '';
   int build = 0;
+  int progress = -1; // download %, -1 = not downloading
   Timer? _poll;
 
   Future<void> refresh() async {
@@ -28,6 +31,7 @@ class AppUpdates extends ChangeNotifier {
       ready = m['ready'] as bool? ?? false;
       status = m['status'] as String? ?? '';
       build = (m['build'] as num?)?.toInt() ?? 0;
+      progress = (m['progress'] as num?)?.toInt() ?? -1;
       notifyListeners();
     } catch (e) {
       debugPrint('update info failed: $e');
@@ -51,5 +55,17 @@ class AppUpdates extends ChangeNotifier {
   }
 
   Future<void> installNow() => _ctl.invokeMethod('installUpdate');
+
+  /// Android 13+: ask once for notifications, so phones that need a tap to
+  /// install an update can show "tap to install" while the app is closed.
+  Future<void> askNotificationsOnce() async {
+    if (!supported) return;
+    try {
+      final p = await SharedPreferences.getInstance();
+      if (p.getBool('asked_notif') ?? false) return;
+      await p.setBool('asked_notif', true);
+      if (!await Permission.notification.isGranted) await Permission.notification.request();
+    } catch (_) {}
+  }
   Future<void> allowInstalls() => _ctl.invokeMethod('openInstallPermission');
 }

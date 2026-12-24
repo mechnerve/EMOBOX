@@ -30,7 +30,7 @@ class EmoNotifListener : NotificationListenerService() {
     private val tick = Handler(Looper.getMainLooper())
     private val hourly = object : Runnable {
         override fun run() {
-            Updater.maybeCheck(this@EmoNotifListener)   // only really checks every 6 h
+            Updater.maybeCheck(this@EmoNotifListener)   // checks at most once an hour
             tick.postDelayed(this, 60L * 60 * 1000)
         }
     }

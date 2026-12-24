@@ -169,6 +169,33 @@ class Eyes {
     if (o.date) centerText(dateLine, 158, 2, muted);
   }
 
+  // ---- firmware update ------------------------------------------------------
+  // phase 0 = receiving (ring fills up), 1 = done / restarting, 2 = failed
+  void drawOta(uint8_t pct, int phase, const char* why) {
+    c_->fillScreen(0x0000);
+    uint16_t acc = color(phase == 2 ? 0xFF5A5A : phase == 1 ? 0x46FF8C : rgb_);
+    uint16_t dim = color(phase == 2 ? 0xFF5A5A : phase == 1 ? 0x46FF8C : rgb_, 22);
+    int lit = phase == 1 ? 60 : pct * 60 / 100;
+    for (int i = 0; i < 60; i++) {
+      float a = i * (TWO_PI / 60) - HALF_PI;
+      spoke(a, 100, 114, 3.0f, i < lit ? acc : dim);
+    }
+    uint16_t white = color(0xFFFFFF), muted = color(0xFFFFFF, 60);
+    if (phase == 0) {
+      char b[8]; snprintf(b, sizeof(b), "%u%%", (unsigned)pct);
+      centerText("UPDATING", 64, 2, muted);
+      centerText(b, 96, 5, white);
+      centerText("keep me on", 160, 2, muted);
+    } else if (phase == 1) {
+      centerText("UPDATED", 92, 3, acc);
+      centerText("restarting...", 134, 2, muted);
+    } else {
+      centerText("UPDATE FAILED", 70, 2, acc);
+      wrapText(why && why[0] ? why : "try again", 100, 2, white, 3);
+      centerText("old version kept", 170, 1, muted);
+    }
+  }
+
   // ---- notification card ---------------------------------------------------
   void drawNotification(const char* app, const char* title, const char* msg, char icon) {
     c_->fillScreen(0x0000);

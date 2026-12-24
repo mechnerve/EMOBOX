@@ -198,6 +198,8 @@ Every message is one JSON object, up to about 240 bytes.
 {"c":"move","v":"fwd","n":4}                 fwd back left right swing tiptoe shake dance stop
 {"c":"time","t":1734567890,"tz":330}         unix seconds, minutes from UTC
 {"c":"notify","app":"WhatsApp","title":"Ravi","msg":"Hi","icon":"W"}
+{"c":"ota_begin","size":N,"crc":CRC32}       start a firmware update (then data on characteristic ...0004)
+{"c":"ota_status"} / {"c":"ota_end"} / {"c":"ota_abort"}
 {"c":"rps","v":"rock"}                       rock paper scissors (hand icons on screen)
 {"c":"clock","style":1,"h24":false,"sec":true,"date":true,"col":"#FFD23F","show":true}
                                              clock: style 0 digital, 1 classic, 2 minimal, 3 ring; col "" = eye colour
@@ -210,6 +212,7 @@ Every message is one JSON object, up to about 240 bytes.
 ```
 {"t":"state","bat":87,"mv":4012,"mode":"pet","mood":"happy","move":"none","fw":"1.0.0"}   every 5 s
 {"t":"cfg","name":"EMOBOX","col":"#33E0FF","size":100,...,"trim":[0,0,0,0]}             after every change
+{"t":"ota","s":"ready|done|error","ok":N,"msg":".."}                                   firmware update progress
 {"t":"clk","style":1,"h24":false,"sec":true,"date":true,"col":""}                         clock options (on connect / after change)
 {"t":"ev","e":"rps","bot":"paper","res":"win"}                                          res = from your side
 ```
@@ -248,3 +251,18 @@ Every message is one JSON object, up to about 240 bytes.
 - Livelier eyes: gentle breathing, small eye movements, occasional double blinks.
 - After rock-paper-scissors, the robot goes back to pet mode after 1 minute without a game.
 - Bluetooth starts before the screen (more memory free for Bluetooth). Serial Monitor shows every command received and every connect/disconnect.
+
+
+## Updating the robot from the app (firmware 2.2+)
+
+Settings > **Robot software** shows the robot's version and the newest one on GitHub
+(release `fw-<version>-build-<N>`, built by the "Build EMOBOX firmware" workflow).
+Tap **Update robot**: the app downloads the file, checks it (size, SHA-256, ESP32-C3,
+EMOBOX version marker), sends it over Bluetooth in 4 KB steps with resend on loss,
+and the robot checks a CRC-32 plus the image's own SHA-256 before switching.
+The new firmware must run 10 s with Bluetooth working, otherwise the robot goes
+back to the previous one by itself.
+
+**One time only:** a robot running 2.1 or older must get 2.2 by USB first, flashed with
+Arduino IDE > Tools > Partition Scheme > *Default 4MB with spiffs (1.2MB APP/1.5MB SPIFFS)*
+(the default). Schemes marked "No OTA" have no room for updates.

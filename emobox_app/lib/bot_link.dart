@@ -10,6 +10,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
@@ -17,6 +18,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'notif_forwarder.dart';
+import 'ota_transfer.dart';
 
 enum LinkStatus { offline, connecting, connected, reconnecting }
 
@@ -27,14 +29,19 @@ class BotLink extends ChangeNotifier {
   static final Guid serviceUuid = Guid('6e7b0001-5d1e-4c6a-9a43-454d4f424f58');
   static final Guid cmdUuid = Guid('6e7b0002-5d1e-4c6a-9a43-454d4f424f58');
   static final Guid stateUuid = Guid('6e7b0003-5d1e-4c6a-9a43-454d4f424f58');
+  static final Guid otaUuid = Guid('6e7b0004-5d1e-4c6a-9a43-454d4f424f58'); // firmware 2.2+
 
   BluetoothDevice? device;
   BluetoothCharacteristic? _cmd;
+  BluetoothCharacteristic? _ota; // null on robots older than firmware 2.2
   LinkStatus status = LinkStatus.offline;
   String? error;
 
   /// Latest robot state: mode, mood, move, fw, up
   Map<String, dynamic> state = {};
+
+  /// Counts state messages (lets the updater wait for a fresh one after a restart).
+  int stateSeq = 0;
 
   /// Latest robot settings: name, col, size, bright, sleep, idle, auto, notif, nsec, speed, trim
   Map<String, dynamic> cfg = {};
@@ -44,6 +51,19 @@ class BotLink extends ChangeNotifier {
   bool linkProblem = false;
 
   final _events = StreamController<Map<String, dynamic>>.broadcast();
+  final _otaEvents = StreamController<Map<String, dynamic>>.broadcast();
+
+  /// Firmware-update answers from the robot ({"t":"ota",...}).
+  Stream<Map<String, dynamic>> get otaEvents => _otaEvents.stream;
+
+  /// The robot can take a firmware update over Bluetooth.
+  bool get canUpdateOverBluetooth => connected && _ota != null && ((cfg['ota'] as num?) ?? 0) > 0;
+
+  /// Size of the robot's spare firmware slot (0 = needs a USB flash first).
+  int get otaSlot => ((cfg['ota'] as num?) ?? 0).toInt();
+
+  /// The robot has the update channel at all (firmware 2.2+).
+  bool get hasOtaChannel => _ota != null;
 
   /// One-off events from the robot, e.g. {"e":"rps","bot":"rock","res":"win"}
   Stream<Map<String, dynamic>> get events => _events.stream;
@@ -142,6 +162,10 @@ class BotLink extends ChangeNotifier {
           orElse: () => throw Exception('This is not an EMOBOX (service not found).'));
       final cmd = svc.characteristics.firstWhere((c) => c.uuid == cmdUuid);
       final st = svc.characteristics.firstWhere((c) => c.uuid == stateUuid);
+      BluetoothCharacteristic? ota;
+      for (final c in svc.characteristics) {
+        if (c.uuid == otaUuid) ota = c;
+      }
 
       if (Platform.isAndroid && d.mtuNow < 100) {
         try {
@@ -153,6 +177,7 @@ class BotLink extends ChangeNotifier {
       await st.setNotifyValue(true);
 
       _cmd = cmd;
+      _ota = ota;
       linkProblem = false;
       await _connSub?.cancel();
       _connSub = d.connectionState.listen(_onConnectionState);
@@ -180,6 +205,7 @@ class BotLink extends ChangeNotifier {
   void _onConnectionState(BluetoothConnectionState s) {
     if (s != BluetoothConnectionState.disconnected) return;
     _cmd = null;
+    _ota = null;
     _clearAcks();
     if (_wantConnected) {
       _set(LinkStatus.reconnecting);
@@ -344,6 +370,7 @@ class BotLink extends ChangeNotifier {
           return; // nothing else changed
         case 'state':
           state = m;
+          stateSeq++;
           break;
         case 'cfg':
           cfg = m;
@@ -351,6 +378,9 @@ class BotLink extends ChangeNotifier {
         case 'clk':
           clk = m;
           break;
+        case 'ota':
+          _otaEvents.add(m);
+          return;
         case 'ev':
           _events.add(m);
           break;
@@ -360,4 +390,36 @@ class BotLink extends ChangeNotifier {
       debugPrint('EMOBOX: bad message from robot: $e');
     }
   }
+}
+
+
+/// Connects the firmware-update transfer (ota_transfer.dart) to the live link.
+class BotOtaPort implements OtaPort {
+  BotOtaPort(this.link);
+  final BotLink link;
+
+  BluetoothCharacteristic get _c {
+    final c = link._ota;
+    if (c == null || !link.connected) throw Exception('robot disconnected');
+    return c;
+  }
+
+  @override
+  int get payload {
+    final mtu = link.device?.mtuNow ?? 23;
+    return ((mtu - 3).clamp(20, 244)) - 4; // 4 bytes are the offset
+  }
+
+  @override
+  bool get canWriteNoResponse => link._ota?.properties.writeWithoutResponse ?? false;
+
+  @override
+  Future<void> writePacket(Uint8List packet, {required bool noResponse}) =>
+      _c.write(packet, withoutResponse: noResponse, timeout: 10);
+
+  @override
+  Future<void> command(Map<String, dynamic> msg) => link.send(msg);
+
+  @override
+  Stream<Map<String, dynamic>> get events => link.otaEvents;
 }
