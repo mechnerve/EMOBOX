@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
+      signed: ${{ steps.cert.outputs.signed }}
     steps:
       - uses: actions/checkout@v4
       - id: ver
@@ -63,9 +64,9 @@ jobs:
             echo "$KEYSTORE_B64" | base64 -d > build_app/android/app/emobox-release.jks
             printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=emobox\nstoreFile=emobox-release.jks\n' "$KEY_PASS" "$KEY_PASS" > build_app/android/key.properties
             python3 emobox_app/tools/patch_signing.py build_app/android/app/build.gradle.kts
-            echo "Signed with the permanent EMOBOX key"
+            echo "release signing set up from the repository secrets"
           else
-            echo "::warning::Signing secrets not set - this APK uses a temporary debug key"
+            echo "::error::Signing secrets EMOBOX_KEYSTORE_B64 / EMOBOX_KEY_PASSWORD are not set. The APK gets a temporary key and will NOT be published (phones could never update from it)."
           fi
 
       - name: Check the code
@@ -97,6 +98,24 @@ jobs:
           build "--target-platform android-arm" "EMOBOX-$V-arm.apk"
           build "--target-platform android-x64" "EMOBOX-$V-x86_64.apk"
           ls -la ../apks
+
+      # Every published APK must carry the permanent EMOBOX key, or installed apps can't
+      # update to it. The fingerprint below is that key's certificate (not secret).
+      - name: Check every APK is signed with the permanent EMOBOX key
+        id: cert
+        run: |
+          WANT=1200c82ce24adecfc386983dedcc27abe7e919408b427e062ded075d75946bc1
+          APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
+          ok=true
+          for f in apks/*.apk; do
+            got=$($APKSIGNER verify --print-certs "$f" | grep -m1 'SHA-256 digest' | awk '{print $NF}')
+            echo "$(basename $f): $got"
+            [ "$got" = "$WANT" ] || ok=false
+          done
+          echo "signed=$ok" >> "$GITHUB_OUTPUT"
+          if [ "$ok" != true ]; then
+            echo "::error::APKs are NOT signed with the permanent EMOBOX key - they will not be published. Add the two signing secrets (see README) and run this workflow again."
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -193,7 +212,8 @@ jobs:
 
   publish:
     needs: [apk, emulator]
-    if: github.ref == 'refs/heads/main'
+    # only APKs with the permanent key are ever published
+    if: github.ref == 'refs/heads/main' && needs.apk.outputs.signed == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

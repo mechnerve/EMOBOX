@@ -21,6 +21,7 @@
 #include "eyes.h"
 #include "ble_link.h"
 #include "ota.h"
+#include "splash.h"
 
 // ---------------- hardware objects ------------------------------------------
 Arduino_DataBus* bus = new Arduino_ESP32SPI(PIN_TFT_DC, PIN_TFT_CS, PIN_TFT_SCK, PIN_TFT_MOSI, GFX_NOT_DEFINED);
@@ -186,6 +187,7 @@ void sendConfig() {
   d["bright"] = S.bright;
   d["sleep"] = S.sleepMin;
   d["idle"] = S.idleAnim;
+  d["boot"] = S.bootLogo;
   d["auto"] = S.autoMove;
   d["notif"] = S.notifOn;
   d["nsec"] = S.notifSec;
@@ -372,6 +374,7 @@ void handleCommand(const char* msg) {
     if (d["name"].is<const char*>()) { strlcpy(S.name, d["name"], sizeof(S.name)); }
     if (d["sleep"].is<int>())  S.sleepMin = constrain((int)d["sleep"], 0, 120);
     if (d["idle"].is<bool>())  S.idleAnim = d["idle"];
+    if (d["boot"].is<bool>())  S.bootLogo = d["boot"];
     if (d["auto"].is<bool>())  { S.autoMove = d["auto"]; scheduleAutoMove(); }
     if (d["notif"].is<bool>()) S.notifOn = d["notif"];
     if (d["nsec"].is<int>())   S.notifSec = constrain((int)d["nsec"], 3, 30);
@@ -527,7 +530,12 @@ void setup() {
 
   Serial.printf("[screen] starting (free %u bytes, largest block %u bytes)\n",
                 (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
-  if (!panel->begin(TFT_SPI_HZ)) Serial.println("[screen] display did not start - check wiring");
+  bool panelOk = panel->begin(TFT_SPI_HZ);
+  if (!panelOk) Serial.println("[screen] display did not start - check wiring");
+  else if (S.bootLogo) {
+    splash::play(panel, S.bright);              // MechNerve start-up sequence (~4 s)
+    Serial.println("[screen] start-up logo shown");
+  }
   if (canvas->begin(GFX_SKIP_OUTPUT_BEGIN)) {     // only reserves the buffer memory
     gfx = canvas; screenBuffered = true;
     Serial.println("[screen] OK");

@@ -266,3 +266,25 @@ back to the previous one by itself.
 **One time only:** a robot running 2.1 or older must get 2.2 by USB first, flashed with
 Arduino IDE > Tools > Partition Scheme > *Default 4MB with spiffs (1.2MB APP/1.5MB SPIFFS)*
 (the default). Schemes marked "No OTA" have no room for updates.
+
+## App signing (required for automatic app updates)
+
+Android only installs an update that is signed with the **same key** as the app on the
+phone. The GitHub build signs with the permanent EMOBOX key from two repository secrets
+and **refuses to publish** any APK that does not carry it (certificate SHA-256
+`12:00:C8:2C:E2:4A:DE:CF:C3:86:98:3D:ED:CC:27:AB:E7:E9:19:40:8B:42:7E:06:2D:ED:07:5D:75:94:6B:C1`).
+
+GitHub > Settings > Secrets and variables > Actions > New repository secret:
+
+| Name | Value |
+|---|---|
+| `EMOBOX_KEYSTORE_B64` | contents of `keystore_base64.txt` |
+| `EMOBOX_KEY_PASSWORD` | contents of `password.txt` |
+
+Keep `emobox-release.jks` and its password safe and private: never commit them.
+
+## Start-up logo
+
+At power-on the robot plays the MechNerve Solutions sequence (~4 s, `EMOBOX_Firmware/splash.h`),
+generated from `assets/mechnerve_logo.png` by `python3 tools/make_splash.py`.
+It can be switched off in the app: Settings > Start-up logo.

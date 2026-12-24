@@ -24,6 +24,7 @@ struct Settings {
   bool     clkSec    = true;       // show seconds
   bool     clkDate   = true;       // show the date
   uint32_t clkCol    = 0;          // clock colour RGB, 0 = same as the eyes
+  bool     bootLogo  = true;       // MechNerve start-up animation
 };
 
 class SettingsStore {
@@ -48,6 +49,7 @@ class SettingsStore {
     s.clkSec    = p.getBool("csec", s.clkSec);
     s.clkDate   = p.getBool("cdate", s.clkDate);
     s.clkCol    = p.getUInt("ccol", s.clkCol);
+    s.bootLogo  = p.getBool("boot", s.bootLogo);
     if (p.getBytesLength("trim") == sizeof(s.trim)) p.getBytes("trim", s.trim, sizeof(s.trim));
     p.end();
   }
@@ -72,6 +74,7 @@ class SettingsStore {
     p.putBool("csec", s.clkSec);
     p.putBool("cdate", s.clkDate);
     p.putUInt("ccol", s.clkCol);
+    p.putBool("boot", s.bootLogo);
     p.end();
   }
 

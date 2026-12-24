@@ -9,7 +9,7 @@ import 'alerts_page.dart';
 import 'clock_section.dart';
 import 'robot_update_section.dart';
 
-const appVersion = '2.2.0';
+const appVersion = '2.3.0';
 
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
@@ -144,6 +144,14 @@ class _SettingsTabState extends State<SettingsTab> with WidgetsBindingObserver {
                 subtitle: const Text('Blinks, glances and little moods', style: TextStyle(color: Emo.muted)),
                 value: c['idle'] as bool? ?? true,
                 onChanged: (v) => link.setting({'idle': v}),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.auto_awesome),
+                title: const Text('Start-up logo'),
+                subtitle: const Text('MechNerve animation when the robot switches on (robot 2.3+)',
+                    style: TextStyle(color: Emo.muted)),
+                value: c['boot'] as bool? ?? true,
+                onChanged: c.containsKey('boot') ? (v) => link.setting({'boot': v}) : null,
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.directions_walk),

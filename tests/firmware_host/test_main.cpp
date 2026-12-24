@@ -10,6 +10,17 @@ std::string g_ops;
 std::vector<uint8_t> g_flashImage; bool g_updateEndOk = true; int g_updateWriteFailAt = -1; UpdateClass Update;
 uint32_t g_slotSize = 0x140000; esp_ota_img_states_t g_runState = ESP_OTA_IMG_VALID; int g_markedValid = 0, g_bootSwitched = 0; bool g_otherValid = true;
 esp_reset_reason_t g_resetReason = ESP_RST_POWERON;
+uint16_t g_panelFB[240 * 240]; void (*g_panelFrameHook)() = nullptr;
+// start-up logo recording (frames written to /tmp/splash/ as raw RGB565 when SPLASH_DUMP is set)
+static int g_splashFrames = 0; static uint32_t g_splashFirst = 0, g_splashLast = 0;
+static void splashHook() {
+  if (!g_splashFrames) g_splashFirst = millis();
+  g_splashLast = millis(); g_splashFrames++;
+  if (getenv("SPLASH_DUMP")) {
+    char nm[64]; snprintf(nm, sizeof nm, "/tmp/splash/f%04u.raw", (unsigned)(millis() - g_splashFirst));
+    FILE* f = fopen(nm, "wb"); if (f) { fwrite(g_panelFB, 2, 240 * 240, f); fclose(f); }
+  }
+}
 bool g_gfxBeginOk = true; std::pair<int,int> g_lastBand; bool g_bufferOk = true; bool g_directDraw = false;
 int g_servo[4] = {90, 90, 90, 90}, g_servoAttached = 0, g_servoWrites = 0;
 std::map<std::string, std::vector<uint8_t>> g_nvs;
@@ -133,7 +144,9 @@ int main(int argc, char** argv) {
   if (argc > 2 && !strcmp(argv[2], "nobuffer")) { g_bufferOk = false; g_directDraw = true; printf("** simulating: NOT enough memory for the screen buffer\n"); }
   printf("== boot\n");
   adcMode = 0;
+  g_panelFrameHook = splashHook;
   setup();
+  g_panelFrameHook = nullptr;
   CHECK(g_advertising && g_advName == "EMOBOX", "Bluetooth advertising as \"EMOBOX\"");
   run(90000);
   CHECK(mode == MODE_PET, "stays awake (no battery logic any more)");
@@ -400,6 +413,29 @@ int main(int argc, char** argv) {
     g_resetReason = ESP_RST_POWERON; rtcCrashes = 0;
     phoneWrite("{\"c\":\"mood\",\"v\":\"happy\"}"); run(100);
     CHECK(eyes.mood() == M_HAPPY, "robot works normally again after the update tests");
+  }
+
+  // ---- MechNerve start-up logo ----
+  {
+    printf("== start-up logo\n");
+    printf("     %d frames in %u ms (%.0f fps)\n", g_splashFrames, (unsigned)(g_splashLast - g_splashFirst),
+           g_splashFrames * 1000.0 / std::max<uint32_t>(1, g_splashLast - g_splashFirst));
+    CHECK(g_splashFrames >= 60, "start-up logo plays as a smooth animation (60+ frames)");
+    CHECK(g_splashLast - g_splashFirst >= 3800 && g_splashLast - g_splashFirst <= 4300, "start-up logo lasts about 4 seconds");
+    bool black = true; for (int i = 0; i < 240 * 240; i++) if (g_panelFB[i]) { black = false; break; }
+    CHECK(black, "start-up logo ends on a black screen (no left-over pixels before the eyes)");
+    // render the middle of the sequence directly and look for the logo's colours
+    uint16_t row[240]; int gear = 0, nerve = 0, text = 0;
+    splash::Frame f = splash::frameAt(2900, 100);
+    for (int y = 0; y < 240; y++) { splash::renderRow(f, y, row);
+      for (int x = 0; x < 240; x++) { uint16_t c = row[x]; int r = c >> 11, g = (c >> 5) & 63, b = c & 31;
+        if (y < 154 && c && b > r + 8) nerve++; else if (y < 154 && c) gear++; else if (y >= 160 && c) text++; } }
+    printf("     at 2.9 s: %d metal, %d cyan, %d text pixels\n", gear, nerve, text);
+    CHECK(gear > 2000 && nerve > 1500 && text > 300, "logo, nerves and MECHNERVE / SOLUTIONS all visible at 2.9 s");
+    phoneWrite("{\"c\":\"set\",\"boot\":false}"); run(2000);
+    Settings t3; store.load(t3);
+    CHECK(!t3.bootLogo && lastOf("cfg")["boot"] == false, "start-up logo can be switched off from the app (saved)");
+    phoneWrite("{\"c\":\"set\",\"boot\":true}"); run(2000);
   }
   printf("\n%d passed, %d failed\n", passes, fails);
   return fails ? 1 : 0;

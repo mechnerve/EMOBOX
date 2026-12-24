@@ -1,7 +1,7 @@
 name: emobox_app
 description: Companion app for the EMOBOX desk robot.
 publish_to: 'none'
-version: 2.2.0+4
+version: 2.3.0+5
 
 environment:
   sdk: '>=3.6.0 <4.0.0'

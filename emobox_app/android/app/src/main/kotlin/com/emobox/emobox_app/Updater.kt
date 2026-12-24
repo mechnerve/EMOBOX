@@ -306,7 +306,8 @@ object Updater {
         val theirs = signers(info)
         if (mine.isNotEmpty() && theirs.isNotEmpty() && mine != theirs) {
             f.delete()
-            throw Exception("the download is signed with a different key")
+            throw Exception("this installed copy has an old signature and can't take updates. " +
+                "Uninstall EMOBOX once and install the latest from GitHub; after that updates are automatic")
         }
     }
 
