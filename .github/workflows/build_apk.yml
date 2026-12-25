@@ -53,6 +53,9 @@ jobs:
           cp -r emobox_app/android/. build_app/android/
           # permission_handler needs Android SDK 37 to compile against
           sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 37/' build_app/android/app/build.gradle.kts
+          # Android's release lint pass crashes inside a plugin (image_picker, NoSuchMethodError in
+          # its JavaDoc parser) - a tool bug, not our code. flutter analyze + tests still run.
+          printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n}\n' >> build_app/android/app/build.gradle.kts
           grep -n "compileSdk\|minSdk\|targetSdk" build_app/android/app/build.gradle.kts
 
       - name: Release signing (only when the secrets are set)
@@ -151,6 +154,9 @@ jobs:
           cp -r emobox_app/lib emobox_app/pubspec.yaml build_app/
           cp -r emobox_app/android/. build_app/android/
           sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 37/' build_app/android/app/build.gradle.kts
+          # Android's release lint pass crashes inside a plugin (image_picker, NoSuchMethodError in
+          # its JavaDoc parser) - a tool bug, not our code. flutter analyze + tests still run.
+          printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n}\n' >> build_app/android/app/build.gradle.kts
           python3 emobox_app/tools/make_update_test.py build_app
           # both test builds must carry the same key (like real releases)
           keytool -genkeypair -keystore build_app/android/app/test.jks -storepass testpass -keypass testpass \
