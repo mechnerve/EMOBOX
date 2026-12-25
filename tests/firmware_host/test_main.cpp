@@ -209,11 +209,16 @@ int main(int argc, char** argv) {
   { // shaking phase: the fist moves (many different pictures), no words at all
     size_t f0 = g_frames.size(); run(1000);
     CHECK(distinctFrames(f0) >= (g_directDraw ? 6 : 12), "game: robot's fist shakes (animated)");
-    run(800);   // revealed + settled
+    run(1700);   // flipped, revealed, face shown (t ~ 2.9 s)
     std::string f = g_directDraw ? g_ops : g_frames.back();
     CHECK(f.find("txt:") == std::string::npos, "game shows only the robot's hand: no words, no player hand");
     int tris = 0; for (size_t q = 0; (q = f.find(";T", q)) != std::string::npos; q++) tris++;
-    CHECK(tris >= 10, "the robot's pick is a drawn hand icon"); }
+    CHECK(tris >= 10, "the robot's pick is a drawn hand icon");
+    size_t f1 = g_frames.size(); run(1000);
+    CHECK(distinctFrames(f1) >= (g_directDraw ? 4 : 8), "after the reveal the hand keeps floating (screen never freezes)");
+    run(2500);
+    bool home = true; for (int i = 0; i < 4; i++) if (g_servo[i] != 90 + S.trim[i]) home = false;
+    CHECK(home && !motion.busy(), "body bob during the game finishes standing straight"); }
   run(4000);
 
   phoneWrite("{\"c\":\"set\",\"sleep\":2,\"idle\":true,\"auto\":false,\"speed\":3,\"nsec\":5}"); run(100);
@@ -320,16 +325,18 @@ int main(int argc, char** argv) {
     const char* picks[] = {"rock", "paper", "scissors"};
     for (int i = 0; i < 3; i++) {
       char cmd[64]; snprintf(cmd, sizeof cmd, "{\"c\":\"rps\",\"v\":\"%s\"}", picks[i]);
+      int sw0 = g_servoWrites;
       phoneWrite(cmd); run(220);
+      if (i == 0) CHECK(g_servoWrites > sw0, "robot's body bobs along with the game beats");
       { char nm[64]; snprintf(nm, sizeof nm, "/tmp/frames/rpsanim_shake_%d.txt", i);
         FILE* o = fopen(nm, "w"); if (o) { fputs((g_directDraw ? g_ops : g_frames.back()).c_str(), o); fclose(o); } }
-      run(1250);
+      run(1880);   // mid flip
       { char nm[64]; snprintf(nm, sizeof nm, "/tmp/frames/rpsanim_pop_%d.txt", i);
         FILE* o = fopen(nm, "w"); if (o) { fputs((g_directDraw ? g_ops : g_frames.back()).c_str(), o); fclose(o); } }
-      run(600);
+      run(800);
       char nm[64]; snprintf(nm, sizeof nm, "/tmp/frames/rpsanim_final_%s_%s.txt", rpsBot, rpsRes);
       FILE* o = fopen(nm, "w"); if (o) { fputs((g_directDraw ? g_ops : g_frames.back()).c_str(), o); fclose(o); }
-      run(3000);
+      run(3500);
     }
     phoneWrite("{\"c\":\"clock\",\"style\":1,\"h24\":false,\"sec\":true,\"date\":true}"); run(2000);
   }
@@ -522,6 +529,13 @@ int main(int argc, char** argv) {
     CHECK(r == "done" && g_flashImage == fw, "firmware updates still work after picture transfers");
     restartAt = 0; ESP.restarted = false; run(100);
     phoneWrite("{\"c\":\"mode\",\"v\":\"pet\"}"); run(200);
+  }
+
+  if (getenv("RPS_DUMP")) {    // frames for a preview video of the game animation
+    phoneWrite("{\"c\":\"mode\",\"v\":\"pet\"}"); run(500);
+    phoneWrite("{\"c\":\"rps\",\"v\":\"rock\"}");
+    for (int k = 0; k < 135; k++) { run(40); char nm[64]; snprintf(nm, sizeof nm, "/tmp/rpsvid/f%03d.txt", k);
+      FILE* o = fopen(nm, "w"); if (o) { fputs((g_directDraw ? g_ops : g_frames.back()).c_str(), o); fclose(o); } }
   }
   printf("\n%d passed, %d failed\n", passes, fails);
   return fails ? 1 : 0;

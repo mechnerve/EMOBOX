@@ -405,9 +405,10 @@ void handleCommand(const char* msg) {
     strlcpy(rpsYou, picks[y], sizeof(rpsYou));
     strlcpy(rpsRes, res, sizeof(rpsRes));
     rpsStart = millis();
-    rpsUntil = rpsStart + 4200;                     // shake, reveal, react
+    rpsUntil = rpsStart + Eyes::RPS_LENGTH;         // pump x3, flip reveal, react (animated throughout)
+    if (!motion.busy()) motion.start(G_PUMP, 3, 2); // body bobs with the three beats
     lastGame = millis();
-    eyes.setMood(!strcmp(res, "lose") ? M_HAPPY : !strcmp(res, "win") ? M_SAD : M_SURPRISED, 6000);
+    eyes.setMood(!strcmp(res, "lose") ? M_HAPPY : !strcmp(res, "win") ? M_SAD : M_SURPRISED, 7000);
     if (mode != MODE_PLAY) setMode(MODE_PLAY);
     sendEvent("rps", "bot", rpsBot, "res", rpsRes);
   }
@@ -519,7 +520,7 @@ bool drawFrame() {
   }
   else if (notifUntil && now < notifUntil) { scr = SCR_NOTIF; key = notifSeq; }
   else if (rpsUntil && now < rpsUntil)     { scr = SCR_RPS;                     // animated, ~25 fps
-    uint32_t t = now - rpsStart; key = t < Eyes::RPS_REVEAL + 480 ? t / 40 : 0xFFFFu; }
+    key = (now - rpsStart) / 40; }
   else if (mode == MODE_SLEEP)             { scr = SCR_SLEEP; key = now / 80; }      // ~12 fps is plenty
   else if (mode == MODE_CLOCK)             { scr = SCR_CLOCK; key = timeSynced ? (millis() - millisAtSync) / (S.clkSec ? 1000 : 10000) : 0; }
   else                                     { scr = SCR_FACE; }

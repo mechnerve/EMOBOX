@@ -218,47 +218,81 @@ class Eyes {
   }
 
   // ---- game: rock / paper / scissors ---------------------------------------
-  // Only the robot's hand, animated like a real game:
-  //   0 - 1.35 s  the fist shakes three times (three dots count "rock, paper, scissors")
-  //   1.35 s      the hand opens into its pick with a pop and a burst of light
-  //   1.7 s on    the robot's face shows the result (laughs / sad / neutral)
+  // Played like the real EMO, only the robot's hand, always moving:
+  //   0 - 1.8 s   the fist pumps hard three times (squash at the bottom of each
+  //               beat, motion trail behind it, a beat dot pops on every hit)
+  //   1.8 s       the hand flips round like a card into its pick + burst of light
+  //   2.2 s on    the hand keeps floating and glowing; the robot's face pops in
   static int rpsIndex(const char* n) { return !strcmp(n, "paper") ? 1 : !strcmp(n, "scissors") ? 2 : 0; }
-  static const uint32_t RPS_REVEAL = 1350, RPS_SETTLED = 1700;
+  static const uint32_t RPS_BEAT = 600, RPS_REVEAL = 1800, RPS_FLIP = 360, RPS_SETTLED = 2160, RPS_FACE = 2400,
+                        RPS_LENGTH = 5200;
+
+  // fist height and squash during the pumping beats (y offset, vertical scale factor)
+  static void rpsPump(uint32_t t, float& y, float& sq) {
+    float p = (t % RPS_BEAT) / (float)RPS_BEAT;
+    sq = 1.0f;
+    if (p < 0.55f) { float k = p / 0.55f; y = -34 + 52 * k * k; }                 // speeds up going down
+    else if (p < 0.70f) { y = 18; sq = 0.80f + 0.20f * fabsf((p - 0.625f) / 0.075f); }  // squash on the hit
+    else { float k = (p - 0.70f) / 0.30f; y = 18 - 52 * (1 - (1 - k) * (1 - k)); }   // springs back up
+  }
 
   void drawRps(const char* botPick, const char* result, uint32_t t) {
     c_->fillScreen(0x0000);
     uint16_t skin = color(0xFFCC4D), edge = color(0xB86A00);
-    const int cx = 120, cy = 108;
+    const int cx = 120, cy = 104;
+    const float S = 1.4f;
+    bool lose = !strcmp(result, "lose"), win = !strcmp(result, "win");   // from the PLAYER's side
     if (t < RPS_REVEAL) {
-      float ph = t / 450.0f;                                   // one bob per 450 ms
-      int bob = (int)(-18 * fabsf(sinf(PI * ph)));
-      int beat = min(2, (int)ph);
-      c_->fillCircle(cx, cy + 4, 62, color(rgb_, 14));
-      drawHandIcon(0, cx, cy + bob, 1.45f, false, skin, edge);
-      for (int i = 0; i < 3; i++)                              // beat dots
-        c_->fillCircle(cx - 26 + i * 26, 206, i <= beat ? 7 : 5, i <= beat ? color(rgb_) : color(rgb_, 25));
+      float y, sq; rpsPump(t, y, sq);
+      c_->fillCircle(cx, cy + 6, 64, color(rgb_, 12));
+      // motion trail: two fading copies where the fist just was (only while it moves fast)
+      for (int g = 2; g >= 1; g--) {
+        if (t < (uint32_t)g * 45) continue;
+        float gy, gs; rpsPump(t - g * 45, gy, gs);
+        if (fabsf(gy - y) > 6) drawHandIcon(0, cx, cy + (int)gy, S, false, color(0xFFCC4D, 22 - g * 7), color(0xB86A00, 22 - g * 7), S * gs);
+      }
+      drawHandIcon(0, cx, cy + (int)y, S * (2 - sq) * 0.5f + S * 0.5f, false, skin, edge, S * sq);
+      int beat = t / RPS_BEAT;                                 // 0, 1, 2
+      float p = (t % RPS_BEAT) / (float)RPS_BEAT;
+      for (int i = 0; i < 3; i++) {
+        bool hit = i < beat || (i == beat && p >= 0.55f);
+        int r = hit ? ((i == beat && p < 0.8f) ? 10 : 7) : 5;  // pops on the hit
+        c_->fillCircle(cx - 28 + i * 28, 210, r, hit ? color(rgb_) : color(rgb_, 22));
+      }
       return;
     }
-    // reveal: pop (overshoot) + burst, then settle
     uint32_t r = t - RPS_REVEAL;
-    float s = 1.45f;
-    if (r < 350) { float k = r / 350.0f; s = 1.05f + 0.55f * sinf(k * PI * 0.5f) + 0.12f * sinf(k * PI); }
-    bool lose = !strcmp(result, "lose"), win = !strcmp(result, "win");   // from the PLAYER's side
-    uint32_t glow = lose ? 0x2BD46A : win ? 0xFF5A5A : 0xFFB020;          // robot won: green
-    c_->fillCircle(cx, cy + 4, 64, color(glow, 22));
-    if (r < 420) {                                             // burst of light around the hand
-      int a = 255 - r * 255 / 420;
+    uint32_t glowC = lose ? 0x2BD46A : win ? 0xFF5A5A : 0xFFB020;   // robot won: green
+    if (r < RPS_FLIP) {                                        // flip like a card
+      float k = r / (float)RPS_FLIP;
+      float sx = fabsf(cosf(k * PI)) * S;
+      int kind = k < 0.5f ? 0 : rpsIndex(botPick);
+      c_->fillCircle(cx, cy + 6, 64, color(glowC, (int)(22 * k)));
+      if (sx > 0.06f) drawHandIcon(kind, cx, cy, sx, false, skin, edge, S * (1.0f + 0.12f * sinf(k * PI)));
+    } else {
+      uint32_t q = r - RPS_FLIP;
+      float pulse = sinf(q / 260.0f);
+      c_->fillCircle(cx, cy + 6, 64 + (int)(4 * pulse), color(glowC, 22 + (int)(6 * pulse)));
+      float pop = q < 220 ? 1.0f + 0.14f * sinf(q / 220.0f * PI) : 1.0f;   // small overshoot after the flip
+      int fy = (int)(sinf(q / 330.0f) * 5);                    // keeps floating
+      drawHandIcon(rpsIndex(botPick), cx, cy + fy, S * pop, false, skin, edge);
+    }
+    if (r < 460) {                                             // burst of light at the reveal
+      int a = 255 - r * 255 / 460;
       for (int i = 0; i < 12; i++) {
         float ang = i * (TWO_PI / 12) + 0.26f;
-        float r0 = 70 + r * 0.06f, r1 = r0 + 16;
+        float r0 = 72 + r * 0.06f, r1 = r0 + 16;
         float dx = cosf(ang), dy = sinf(ang);
         quad(cx + dx * r0 - dy * 2, cy + dy * r0 + dx * 2, cx + dx * r1 - dy * 2, cy + dy * r1 + dx * 2,
              cx + dx * r1 + dy * 2, cy + dy * r1 - dx * 2, cx + dx * r0 + dy * 2, cy + dy * r0 - dx * 2,
-             color(glow, a * 100 / 255));
+             color(glowC, a * 100 / 255));
       }
     }
-    drawHandIcon(rpsIndex(botPick), cx, cy, s, false, skin, edge);
-    if (t >= RPS_SETTLED) drawFaceIcon(cx, 206, 18, lose ? 0 : win ? 2 : 1);   // the ROBOT's reaction
+    if (t >= RPS_FACE) {                                       // the ROBOT's reaction pops in
+      uint32_t f = t - RPS_FACE;
+      int fr = f < 200 ? (int)(18 * (0.4f + 0.6f * f / 200.0f) + 4 * sinf(f / 200.0f * PI)) : 18;
+      drawFaceIcon(cx, 210, fr, lose ? 0 : win ? 2 : 1);
+    }
   }
 
   void centerTextAt(const char* t, int cx, int y, int size, uint16_t col) {
@@ -450,18 +484,21 @@ class Eyes {
   // Emoji-style hand: 0 rock (fist), 1 paper (open hand), 2 scissors (V).
   // Drawn in a ~80x86 box around (cx, cy); every part gets a dark outline so the
   // fingers stay separate. mirror = facing left.
-  void drawHandIcon(int kind, int cx, int cy, float s, bool mirror, uint16_t fill, uint16_t edge) {
+  // sy: separate vertical scale (squash / stretch); 0 = same as s
+  void drawHandIcon(int kind, int cx, int cy, float s, bool mirror, uint16_t fill, uint16_t edge, float sy = 0) {
     const float E = 2.6f;                             // outline thickness, px
+    if (sy <= 0) sy = s;
+    const float rs = min(s, sy);                      // round parts scale with the smaller side
     auto X = [&](float x) { return cx + (mirror ? -x : x) * s; };
-    auto Y = [&](float y) { return cy + y * s; };
+    auto Y = [&](float y) { return cy + y * sy; };
     auto cap = [&](float x0, float y0, float x1, float y1, float r) {
-      capsule(X(x0), Y(y0), X(x1), Y(y1), r * s + E, edge);
-      capsule(X(x0), Y(y0), X(x1), Y(y1), r * s, fill);
+      capsule(X(x0), Y(y0), X(x1), Y(y1), r * rs + E, edge);
+      capsule(X(x0), Y(y0), X(x1), Y(y1), r * rs, fill);
     };
     auto blob = [&](float x0, float y0, float x1, float y1, float r) {
       float a = min(X(x0), X(x1)), b = max(X(x0), X(x1));
-      c_->fillRoundRect(lroundf(a - E), lroundf(Y(y0) - E), lroundf(b - a + 2 * E), lroundf(Y(y1) - Y(y0) + 2 * E), lroundf(r * s + E), edge);
-      c_->fillRoundRect(lroundf(a), lroundf(Y(y0)), lroundf(b - a), lroundf(Y(y1) - Y(y0)), lroundf(r * s), fill);
+      c_->fillRoundRect(lroundf(a - E), lroundf(Y(y0) - E), lroundf(b - a + 2 * E), lroundf(Y(y1) - Y(y0) + 2 * E), lroundf(r * rs + E), edge);
+      c_->fillRoundRect(lroundf(a), lroundf(Y(y0)), lroundf(b - a), lroundf(Y(y1) - Y(y0)), lroundf(r * rs), fill);
     };
     if (kind == 0) {                                  // fist: palm, four rounded knuckles, thumb across
       blob(-26, -6, 26, 38, 15);

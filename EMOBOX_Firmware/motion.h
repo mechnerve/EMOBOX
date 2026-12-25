@@ -15,7 +15,8 @@
 #include "config.h"
 
 enum Gait : uint8_t { G_NONE, G_WALK_F, G_WALK_B, G_TURN_L, G_TURN_R, G_SWING, G_TIPTOE, G_SHAKE,
-                     G_SWAY, G_TWIST, G_ROCK };   // the last three: balanced dance moves
+                     G_SWAY, G_TWIST, G_ROCK,     // balanced dance moves
+                     G_PUMP };                    // small body bob in time with the game's beats
 
 class Motion {
  public:
@@ -165,12 +166,13 @@ class Motion {
       case G_SWAY:   A_[2] = 10; A_[3] = 10; break;                       // body rocks side to side
       case G_TWIST:  A_[0] = 14; A_[1] = 14; break;                       // both feet swivel together
       case G_ROCK:   A_[0] = 8; A_[1] = 8; A_[2] = 7; A_[3] = 7; P_[2] = 90 * D; P_[3] = 90 * D; break;  // sway + twist
+      case G_PUMP:   A_[2] = 6; A_[3] = -6; T_ = 600; break;              // tiny dip per game beat, mirrored
       default: home(); return;
     }
     dancing_ = (g == G_SWAY || g == G_TWIST || g == G_ROCK);
     if (dancing_ && T_ < 1400) T_ = 1400;      // dance never faster than 1.4 s per sway
-    fade_ = dancing_ ? 1.0f : 0.5f;
-    rate_ = dancing_ ? RATE_DANCE : RATE_GAIT;
+    fade_ = dancing_ ? 1.0f : (g == G_PUMP ? 0.3f : 0.5f);
+    rate_ = (dancing_ || g == G_PUMP) ? RATE_DANCE : RATE_GAIT;
     gait_ = g;
     t0_ = millis();
   }
