@@ -126,6 +126,9 @@ class OtaTransfer {
   final Duration endTimeout;
   final int maxStalls;
 
+  /// 'ota' for firmware, 'bg' for the clock background picture (same protocol).
+  final String kind;
+
   OtaTransfer(
     this.port,
     this.image, {
@@ -135,6 +138,7 @@ class OtaTransfer {
     this.beginTimeout = const Duration(seconds: 20),
     this.endTimeout = const Duration(seconds: 20),
     this.maxStalls = 8,
+    this.kind = 'ota',
   });
 
   final List<Map<String, dynamic>> _inbox = [];
@@ -162,7 +166,7 @@ class OtaTransfer {
     try {
       _noResponse = port.canWriteNoResponse;
       final total = image.length;
-      await port.command({'c': 'ota_begin', 'size': total, 'crc': crc32(image)});
+      await port.command({'c': '${kind}_begin', 'size': total, 'crc': crc32(image)});
       final r = await _wait((m) => m['s'] == 'ready' || m['s'] == 'error', beginTimeout);
       if (r == null) throw OtaException('The robot did not answer. Is it switched on and close by?');
       _throwIfError(r);
@@ -218,7 +222,7 @@ class OtaTransfer {
         onProgress?.call(ok, total);
       }
 
-      await port.command({'c': 'ota_end'});
+      await port.command({'c': '${kind}_end'});
       final e = await _wait((m) => m['s'] == 'done' || m['s'] == 'error', endTimeout);
       if (e == null) throw OtaException('The robot did not confirm the update.');
       _throwIfError(e);

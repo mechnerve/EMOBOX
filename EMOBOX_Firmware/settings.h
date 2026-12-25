@@ -19,12 +19,13 @@ struct Settings {
   int16_t  tzMin     = 330;        // time-zone offset from UTC in minutes (India = 330)
   int8_t   trim[4]   = {0, 0, 0, 0};  // servo trims, degrees (-30..30)
   // clock screen
-  uint8_t  clkStyle  = 1;          // 0 digital, 1 classic analog, 2 minimal analog, 3 ring
+  uint8_t  clkStyle  = 1;          // 0 digital, 1 classic, 2 minimal, 3 ring, 4 eyes, 5 rings, 6 flip, 7 roman
   bool     clk24     = false;      // 24-hour time (digital styles)
   bool     clkSec    = true;       // show seconds
   bool     clkDate   = true;       // show the date
   uint32_t clkCol    = 0;          // clock colour RGB, 0 = same as the eyes
   bool     bootLogo  = true;       // MechNerve start-up animation
+  bool     clkBg     = false;      // show the user's picture behind the clock
 };
 
 class SettingsStore {
@@ -44,12 +45,13 @@ class SettingsStore {
     s.notifSec  = p.getUChar("nsec", s.notifSec);
     s.walkSpeed = p.getUChar("speed", s.walkSpeed);
     s.tzMin     = p.getShort("tz", s.tzMin);
-    s.clkStyle  = min<uint8_t>(p.getUChar("cst", s.clkStyle), 3);
+    s.clkStyle  = min<uint8_t>(p.getUChar("cst", s.clkStyle), 7);
     s.clk24     = p.getBool("c24", s.clk24);
     s.clkSec    = p.getBool("csec", s.clkSec);
     s.clkDate   = p.getBool("cdate", s.clkDate);
     s.clkCol    = p.getUInt("ccol", s.clkCol);
     s.bootLogo  = p.getBool("boot", s.bootLogo);
+    s.clkBg     = p.getBool("cbg", s.clkBg);
     if (p.getBytesLength("trim") == sizeof(s.trim)) p.getBytes("trim", s.trim, sizeof(s.trim));
     p.end();
   }
@@ -75,6 +77,7 @@ class SettingsStore {
     p.putBool("cdate", s.clkDate);
     p.putUInt("ccol", s.clkCol);
     p.putBool("boot", s.bootLogo);
+    p.putBool("cbg", s.clkBg);
     p.end();
   }
 

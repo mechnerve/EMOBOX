@@ -131,7 +131,10 @@ class Eyes {
   }
 
   // ---- clock ---------------------------------------------------------------
-  // style 0 digital, 1 classic analog, 2 minimal analog, 3 ring (digital + seconds ring)
+  // style 0 digital, 1 classic analog, 2 minimal analog, 3 ring (digital + seconds ring),
+  //       4 eyes (hours / minutes inside two robot eyes), 5 rings (hour + minute arcs),
+  //       6 flip cards, 7 roman numerals
+  static const uint8_t CLOCK_STYLES = 8;
   struct ClockOpts { uint8_t style = 1; bool h24 = false, sec = true, date = true; uint32_t rgb = 0; };
 
   void drawClock(int hh, int mm, int ss, const char* dateLine, bool synced, const ClockOpts& o) {
@@ -143,7 +146,8 @@ class Eyes {
       centerText("open the app", 160, 2, muted);
       return;
     }
-    if (o.style == 1 || o.style == 2) { drawAnalog(hh, mm, ss, dateLine, o, acc, dim, white, muted); return; }
+    if (o.style == 1 || o.style == 2 || o.style == 7) { drawAnalog(hh, mm, ss, dateLine, o, acc, dim, white, muted); return; }
+    if (o.style >= 4 && o.style <= 6) { drawFancyClock(hh, mm, ss, dateLine, o, base, acc, dim, white, muted); return; }
 
     // digital and ring
     char buf[8], ap[3] = "";
@@ -171,7 +175,7 @@ class Eyes {
 
   // ---- firmware update ------------------------------------------------------
   // phase 0 = receiving (ring fills up), 1 = done / restarting, 2 = failed
-  void drawOta(uint8_t pct, int phase, const char* why) {
+  void drawOta(uint8_t pct, int phase, const char* why, bool picture = false) {
     c_->fillScreen(0x0000);
     uint16_t acc = color(phase == 2 ? 0xFF5A5A : phase == 1 ? 0x46FF8C : rgb_);
     uint16_t dim = color(phase == 2 ? 0xFF5A5A : phase == 1 ? 0x46FF8C : rgb_, 22);
@@ -183,16 +187,16 @@ class Eyes {
     uint16_t white = color(0xFFFFFF), muted = color(0xFFFFFF, 60);
     if (phase == 0) {
       char b[8]; snprintf(b, sizeof(b), "%u%%", (unsigned)pct);
-      centerText("UPDATING", 64, 2, muted);
+      centerText(picture ? "PICTURE" : "UPDATING", 64, 2, muted);
       centerText(b, 96, 5, white);
-      centerText("keep me on", 160, 2, muted);
+      centerText(picture ? "for the clock" : "keep me on", 160, 2, muted);
     } else if (phase == 1) {
       centerText("UPDATED", 92, 3, acc);
       centerText("restarting...", 134, 2, muted);
     } else {
-      centerText("UPDATE FAILED", 70, 2, acc);
+      centerText(picture ? "PICTURE FAILED" : "UPDATE FAILED", 70, 2, acc);
       wrapText(why && why[0] ? why : "try again", 100, 2, white, 3);
-      centerText("old version kept", 170, 1, muted);
+      centerText(picture ? "old picture kept" : "old version kept", 170, 1, muted);
     }
   }
 
@@ -214,23 +218,47 @@ class Eyes {
   }
 
   // ---- game: rock / paper / scissors ---------------------------------------
-  // Both hands drawn as emoji-style icons: yours on the left, the robot's on the
-  // right. A crown marks the winner, the face at the bottom shows how you did.
+  // Only the robot's hand, animated like a real game:
+  //   0 - 1.35 s  the fist shakes three times (three dots count "rock, paper, scissors")
+  //   1.35 s      the hand opens into its pick with a pop and a burst of light
+  //   1.7 s on    the robot's face shows the result (laughs / sad / neutral)
   static int rpsIndex(const char* n) { return !strcmp(n, "paper") ? 1 : !strcmp(n, "scissors") ? 2 : 0; }
+  static const uint32_t RPS_REVEAL = 1350, RPS_SETTLED = 1700;
 
-  void drawRps(const char* youPick, const char* botPick, const char* result) {
+  void drawRps(const char* botPick, const char* result, uint32_t t) {
     c_->fillScreen(0x0000);
-    bool win = !strcmp(result, "win"), lose = !strcmp(result, "lose");
-    uint16_t good = color(0x2BD46A, 40), bad = color(0x404858, 55), even = color(0xFFB020, 35);
-    c_->fillCircle(70, 108, 47, win ? good : lose ? bad : even);
-    c_->fillCircle(170, 108, 47, lose ? good : win ? bad : even);
     uint16_t skin = color(0xFFCC4D), edge = color(0xB86A00);
-    drawHandIcon(rpsIndex(youPick), 70, 112, 0.92f, false, skin, edge);
-    drawHandIcon(rpsIndex(botPick), 170, 112, 0.92f, true, skin, edge);
-    if (win || lose) drawCrown(win ? 70 : 170, 50, color(0xFFD23F), color(0xB07A00));
-    centerTextAt("YOU", 70, 162, 2, color(0xFFFFFF, 60));
-    centerTextAt("ME", 170, 162, 2, color(0xFFFFFF, 60));
-    drawFaceIcon(120, 202, 20, win ? 0 : lose ? 2 : 1);
+    const int cx = 120, cy = 108;
+    if (t < RPS_REVEAL) {
+      float ph = t / 450.0f;                                   // one bob per 450 ms
+      int bob = (int)(-18 * fabsf(sinf(PI * ph)));
+      int beat = min(2, (int)ph);
+      c_->fillCircle(cx, cy + 4, 62, color(rgb_, 14));
+      drawHandIcon(0, cx, cy + bob, 1.45f, false, skin, edge);
+      for (int i = 0; i < 3; i++)                              // beat dots
+        c_->fillCircle(cx - 26 + i * 26, 206, i <= beat ? 7 : 5, i <= beat ? color(rgb_) : color(rgb_, 25));
+      return;
+    }
+    // reveal: pop (overshoot) + burst, then settle
+    uint32_t r = t - RPS_REVEAL;
+    float s = 1.45f;
+    if (r < 350) { float k = r / 350.0f; s = 1.05f + 0.55f * sinf(k * PI * 0.5f) + 0.12f * sinf(k * PI); }
+    bool lose = !strcmp(result, "lose"), win = !strcmp(result, "win");   // from the PLAYER's side
+    uint32_t glow = lose ? 0x2BD46A : win ? 0xFF5A5A : 0xFFB020;          // robot won: green
+    c_->fillCircle(cx, cy + 4, 64, color(glow, 22));
+    if (r < 420) {                                             // burst of light around the hand
+      int a = 255 - r * 255 / 420;
+      for (int i = 0; i < 12; i++) {
+        float ang = i * (TWO_PI / 12) + 0.26f;
+        float r0 = 70 + r * 0.06f, r1 = r0 + 16;
+        float dx = cosf(ang), dy = sinf(ang);
+        quad(cx + dx * r0 - dy * 2, cy + dy * r0 + dx * 2, cx + dx * r1 - dy * 2, cy + dy * r1 + dx * 2,
+             cx + dx * r1 + dy * 2, cy + dy * r1 - dx * 2, cx + dx * r0 + dy * 2, cy + dy * r0 - dx * 2,
+             color(glow, a * 100 / 255));
+      }
+    }
+    drawHandIcon(rpsIndex(botPick), cx, cy, s, false, skin, edge);
+    if (t >= RPS_SETTLED) drawFaceIcon(cx, 206, 18, lose ? 0 : win ? 2 : 1);   // the ROBOT's reaction
   }
 
   void centerTextAt(const char* t, int cx, int y, int size, uint16_t col) {
@@ -305,10 +333,73 @@ class Eyes {
     c_->fillCircle(lroundf(x1), lroundf(y1), lroundf(r), col);
   }
 
+  // arc between angles a0..a1 (radians, 0 = 3 o'clock, clockwise), radii r0..r1
+  void arc(float a0, float a1, float r0, float r1, uint16_t col) {
+    const float step = 0.055f;                                 // ~3 degrees per piece
+    for (float a = a0; a < a1; a += step) {
+      float b = min(a1, a + step + 0.01f);
+      float ca = cosf(a), sa = sinf(a), cb = cosf(b), sb = sinf(b);
+      quad(120 + ca * r0, 120 + sa * r0, 120 + ca * r1, 120 + sa * r1, 120 + cb * r1, 120 + sb * r1, 120 + cb * r0, 120 + sb * r0, col);
+    }
+  }
+
+  void drawFancyClock(int hh, int mm, int ss, const char* dateLine, const ClockOpts& o, uint32_t base,
+                      uint16_t acc, uint16_t dim, uint16_t white, uint16_t muted) {
+    char hs[4], ms[4], ap[3] = "";
+    int h = hh;
+    if (!o.h24) { strcpy(ap, hh < 12 ? "AM" : "PM"); h = hh % 12; if (h == 0) h = 12; }
+    snprintf(hs, sizeof(hs), "%02d", h);
+    snprintf(ms, sizeof(ms), "%02d", mm);
+    const float Q = HALF_PI;
+    if (o.style == 4) {                                        // ---- EYES
+      const int w = 80, eh = 98, r = 28, gap = 12, cy = 112;
+      int lx = 120 - gap / 2 - w, rx = 120 + gap / 2;
+      c_->fillRoundRect(lx, cy - eh / 2, w, eh, r, acc);
+      c_->fillRoundRect(rx, cy - eh / 2, w, eh, r, acc);
+      centerTextAt(hs, lx + w / 2, cy - 20, 5, 0x0000);
+      centerTextAt(ms, rx + w / 2, cy - 20, 5, 0x0000);
+      if (o.sec && (ss % 2 == 0)) { c_->fillCircle(120, cy - 14, 3, white); c_->fillCircle(120, cy + 10, 3, white); }
+      if (ap[0]) centerText(ap, 44, 2, muted);
+      if (o.date) centerText(dateLine, 178, 2, muted);
+    } else if (o.style == 5) {                                 // ---- RINGS
+      float mA = (mm + (o.sec ? ss / 60.0f : 0)) / 60.0f, hA = ((hh % 12) + mm / 60.0f) / 12.0f;
+      arc(-Q, -Q + TWO_PI, 101, 113, dim);
+      arc(-Q, -Q + TWO_PI, 84, 94, color(base, 14));
+      if (mA > 0.003f) arc(-Q, -Q + mA * TWO_PI, 101, 113, acc);
+      if (hA > 0.003f) arc(-Q, -Q + hA * TWO_PI, 84, 94, white);
+      if (o.sec) {
+        float a = ss * (TWO_PI / 60) - Q;
+        c_->fillCircle(lroundf(120 + cosf(a) * 107), lroundf(120 + sinf(a) * 107), 5, white);
+      }
+      char t[8]; snprintf(t, sizeof(t), "%s:%s", hs, ms);
+      centerText(t, 100, 4, white);
+      if (ap[0]) centerText(ap, 74, 2, muted);
+      if (o.date) centerText(dateLine, 142, 1, muted);
+    } else {                                                   // ---- FLIP CARDS
+      uint16_t card = color(0x2A3240), hinge = color(0x11151C);
+      const int cw = 90, ch = 104, cy = 120;
+      int lx = 120 - 6 - cw, rx = 120 + 6;
+      for (int k = 0; k < 2; k++) {
+        int x = k ? rx : lx;
+        c_->fillRoundRect(x, cy - ch / 2, cw, ch, 12, card);
+        centerTextAt(k ? ms : hs, x + cw / 2, cy - 24, 6, white);
+        c_->fillRoundRect(x, cy - 1, cw, 3, 0, hinge);          // the split line
+        c_->fillCircle(x + 3, cy, 3, hinge); c_->fillCircle(x + cw - 4, cy, 3, hinge);
+      }
+      if (ap[0]) centerText(ap, 46, 2, muted);
+      if (o.sec) {                                              // thin seconds bar
+        c_->fillRoundRect(60, 182, 120, 4, 2, dim);
+        c_->fillRoundRect(60, 182, max(4, 120 * ss / 59), 4, 2, acc);
+      }
+      if (o.date) centerText(dateLine, o.sec ? 194 : 184, 2, muted);
+    }
+  }
+
   void drawAnalog(int hh, int mm, int ss, const char* dateLine, const ClockOpts& o,
                   uint16_t acc, uint16_t dim, uint16_t white, uint16_t muted) {
     const float Q = HALF_PI;
-    bool classic = o.style == 1;
+    bool roman = o.style == 7;
+    bool classic = o.style == 1 || roman;
     for (int i = 0; i < 60; i++) {
       float a = i * (TWO_PI / 60) - Q;
       if (i % 5 == 0) {
@@ -319,19 +410,28 @@ class Eyes {
         c_->fillCircle(lroundf(120 + cosf(a) * 108), lroundf(120 + sinf(a) * 108), 1, dim);
       }
     }
-    if (classic) {
+    if (roman) {
+      static const char* const R[12] = {"XII", "I", "II", "III", "IIII", "V", "VI", "VII", "VIII", "IX", "X", "XI"};
+      for (int i = 0; i < 12; i++) {
+        float a = i * (TWO_PI / 12) - Q;
+        int big = (i % 3 == 0) ? 2 : 1;
+        float rad = big == 2 ? 70 : 80;                        // the wide ones sit further in
+        centerTextAt(R[i], lroundf(120 + cosf(a) * rad), lroundf(120 + sinf(a) * rad) - 4 * big, big, i % 3 == 0 ? white : muted);
+      }
+    } else if (classic) {
       centerTextAt("12", 120, 30, 3, white);
       centerTextAt("6", 120, 190, 3, white);
       centerTextAt("3", 196, 109, 3, white);
       centerTextAt("9", 44, 109, 3, white);
     }
     if (o.date) {                                     // date window in the lower half
-      c_->setTextSize(2);
+      int ds = roman ? 1 : 2;
+      c_->setTextSize(ds);
       int16_t x1, y1; uint16_t tw, th;
       c_->getTextBounds(dateLine, 0, 0, &x1, &y1, &tw, &th);
-      int y = classic ? 150 : 152;
-      c_->fillRoundRect(120 - (int)tw / 2 - 6, y - 5, tw + 12, 24, 6, color(0xFFFFFF, 10));
-      centerText(dateLine, y, 2, muted);
+      int y = roman ? 146 : classic ? 150 : 152;
+      c_->fillRoundRect(120 - (int)tw / 2 - 6, y - 5, tw + 12, ds == 2 ? 24 : 16, 6, color(0xFFFFFF, 10));
+      centerText(dateLine, y, ds, muted);
     }
     float ha = ((hh % 12) + mm / 60.0f) * (TWO_PI / 12) - Q;
     float ma = (mm + ss / 60.0f) * (TWO_PI / 60) - Q;

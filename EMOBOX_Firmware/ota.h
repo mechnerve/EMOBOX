@@ -19,6 +19,7 @@
 #pragma once
 #include <Arduino.h>
 #include <Update.h>
+#include <LittleFS.h>
 #include <esp_ota_ops.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/stream_buffer.h>
@@ -40,6 +41,7 @@ class Ota {
   static const uint32_t IDLE_MS   = 30000;  // give up if the phone goes quiet this long
 
   enum State : uint8_t { IDLE, ACTIVE, DONE, FAILED };
+  enum Kind : uint8_t { FIRMWARE, FILE_DATA };   // new firmware, or a file (clock background)
 
   // spare slot size in bytes (0 = this partition layout has no OTA slot)
   static uint32_t slotSize() {
@@ -54,21 +56,48 @@ class Ota {
   uint8_t percent() const { return total_ ? (uint8_t)((uint64_t)written_ * 100 / total_) : 0; }
   const char* error() const { return err_; }
 
+  Kind kind() const { return kind_; }
+
   bool begin(uint32_t size, uint32_t crc) {
     if (state_ == ACTIVE) abort("restarted");
     err_[0] = 0;
+    kind_ = FIRMWARE;
     uint32_t slot = slotSize();
     if (!slot) return fail("no update slot: flash once by USB with Partition Scheme 'Default 4MB with spiffs'");
     if (size < 1024 || size > slot) return fail("file size does not fit the update slot");
+    if (!prepare()) return false;
+    if (!Update.begin(size)) return fail(Update.errorString());
+    return start(size, crc);
+  }
+
+  // Receive a file into flash storage: written to tmpPath, renamed to path once
+  // the size and CRC are right (so a broken transfer never replaces a good file).
+  bool beginFile(const char* tmpPath, const char* path, uint32_t size, uint32_t crc) {
+    if (state_ == ACTIVE) abort("restarted");
+    err_[0] = 0;
+    kind_ = FILE_DATA;
+    strlcpy(tmp_, tmpPath, sizeof(tmp_)); strlcpy(path_, path, sizeof(path_));
+    if (!prepare()) return false;
+    LittleFS.remove(tmp_);
+    file_ = LittleFS.open(tmp_, "w");
+    if (!file_) return fail("could not create the file");
+    return start(size, crc);
+  }
+
+ private:
+  bool prepare() {
     if (!sb_) sb_ = xStreamBufferCreate(RX_BUF, 1);
     if (!sb_) return fail("out of memory");
     xStreamBufferReset(sb_);
-    if (!Update.begin(size)) return fail(Update.errorString());
+    return true;
+  }
+  bool start(uint32_t size, uint32_t crc) {
     total_ = size; crcWant_ = crc; crc_ = 0; written_ = 0; rxOff_ = 0; lastAck_ = 0;
     gap_ = false; ackNow_ = false; gapAt_ = -1; lastGap_ = -1; gapAckedAt_ = 0xFFFFFFFFu; lastPkt_ = millis();
     state_ = ACTIVE;
     return true;
   }
+ public:
 
   // Bluetooth task: keep it short, never touch flash here.
   void onPacket(const uint8_t* d, size_t n) {
@@ -95,7 +124,8 @@ class Ota {
     uint8_t buf[512];
     size_t n;
     while ((n = xStreamBufferReceive(sb_, buf, sizeof(buf), 0)) > 0) {
-      if (Update.write(buf, n) != n) { fail(Update.errorString()); Update.abort(); return true; }
+      size_t w = kind_ == FIRMWARE ? Update.write(buf, n) : file_.write(buf, n);
+      if (w != n) { abort(kind_ == FIRMWARE ? Update.errorString() : "storage full or write error"); return true; }
       crc_ = crc32Update(crc_, buf, n);
       written_ += n;
     }
@@ -120,14 +150,21 @@ class Ota {
     if (state_ != ACTIVE) return fail("no update running");
     if (written_ != total_) { abort("not all data received"); return false; }
     if (crc_ != crcWant_) { abort("checksum wrong - file damaged on the way"); return false; }
-    if (!Update.end(true)) { fail(Update.errorString()); Update.abort(); return false; }
+    if (kind_ == FILE_DATA) {
+      file_.close();
+      LittleFS.remove(path_);
+      if (!LittleFS.rename(tmp_, path_)) { LittleFS.remove(tmp_); return fail("could not save the file"); }
+    } else if (!Update.end(true)) { fail(Update.errorString()); Update.abort(); return false; }
     state_ = DONE;
     release();
     return true;
   }
 
   void abort(const char* why) {
-    if (state_ == ACTIVE) Update.abort();
+    if (state_ == ACTIVE) {
+      if (kind_ == FIRMWARE) Update.abort();
+      else { file_.close(); LittleFS.remove(tmp_); }
+    }
     fail(why);
   }
 
@@ -151,4 +188,7 @@ class Ota {
   uint32_t          gapAckedAt_ = 0xFFFFFFFFu;
   uint32_t total_ = 0, written_ = 0, lastAck_ = 0, crc_ = 0, crcWant_ = 0;
   char err_[96] = "";
+  Kind kind_ = FIRMWARE;
+  File file_;
+  char tmp_[32] = "", path_[32] = "";
 };

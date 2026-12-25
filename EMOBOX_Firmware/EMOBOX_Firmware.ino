@@ -38,6 +38,14 @@ Eyes          eyes;
 Link          ble;           // not called 'link': that name is taken by the C library
 Ota           ota;           // firmware update from the app
 
+// ---------------- clock background picture (sent from the app) --------------
+// 240 x 240 RGB565, stored in the flash file system. The clock is drawn over it.
+static const char*    BG_PATH  = "/clockbg.bin";
+static const char*    BG_TMP   = "/clockbg.tmp";
+static const uint32_t BG_BYTES = 240UL * 240UL * 2UL;
+bool fsOk = false;                    // flash file system mounted
+bool bgReady() { return fsOk && S.clkBg && LittleFS.exists(BG_PATH); }
+
 // ---------------- safe updates: keep the new firmware only if it works -------------
 // The bootloader keeps a just-updated firmware "on trial". We confirm it after it
 // has run 10 s with Bluetooth up; if it crashes or resets before that, the robot
@@ -121,7 +129,7 @@ uint32_t notifUntil = 0;
 // rock-paper-scissors result shown on screen
 char     rpsBot[12] = "", rpsYou[12] = "", rpsRes[8] = "";
 bool     redrawAll = false;   // a setting changed: redraw the current still screen
-uint32_t rpsUntil = 0;
+uint32_t rpsUntil = 0, rpsStart = 0;
 
 // time from the phone
 bool     timeSynced = false;
@@ -211,6 +219,8 @@ void sendClock() {
   d["sec"] = S.clkSec;
   d["date"] = S.clkDate;
   d["col"] = S.clkCol ? col : "";
+  d["bg"] = bgReady();                 // a picture is behind the clock
+  d["bgok"] = fsOk;                    // this robot can store a picture
   char buf[Link::MAX_MSG];
   serializeJson(d, buf, sizeof(buf));
   ble.send(buf);
@@ -271,7 +281,35 @@ void handleCommand(const char* msg) {
                  ota.state() == Ota::FAILED ? ota.error() : nullptr);
     return;
   }
+  // ---- clock background picture: same transfer as a firmware update, into a file
+  if (!strcmp(c, "bg_begin")) {
+    uint32_t size = d["size"] | 0u, crc = d["crc"] | 0u;
+    holdUntil = 0; motion.stop();
+    if (!fsOk) sendOta("error", "no storage space: flash once with Partition Scheme 'Default 4MB with spiffs'");
+    else if (size != BG_BYTES) sendOta("error", "picture must be 240 x 240");
+    else if (ota.beginFile(BG_TMP, BG_PATH, size, crc)) sendOta("ready");
+    else sendOta("error", ota.error());
+    return;
+  }
+  if (!strcmp(c, "bg_end")) {
+    if (ota.kind() == Ota::FILE_DATA && ota.finish()) {
+      Serial.println("[clock] new background picture saved");
+      S.clkBg = true; saveDue = millis() + 300;
+      sendOta("done");
+      setMode(MODE_CLOCK); redrawAll = true; sendClock();
+    } else {
+      sendOta("error", ota.error()); otaScreenUntil = millis() + 4000;
+    }
+    return;
+  }
+  if (!strcmp(c, "bg_clear")) {
+    if (fsOk) LittleFS.remove(BG_PATH);
+    S.clkBg = false; saveDue = millis() + 300;
+    redrawAll = true; sendClock();
+    return;
+  }
   if (!strcmp(c, "ota_end")) {
+    if (ota.kind() != Ota::FIRMWARE) { sendOta("error", "no firmware update running"); return; }
     if (ota.finish()) {
       Serial.println("[update] done - restarting into the new firmware");
       setOtaFresh(true);
@@ -326,6 +364,9 @@ void handleCommand(const char* msg) {
     }
     else if (g != G_NONE)          { holdUntil = 0; motion.start(g, n, S.walkSpeed); }
     else if (!strcmp(v, "swing"))  motion.start(G_SWING, n, S.walkSpeed);
+    else if (!strcmp(v, "sway"))   motion.start(G_SWAY, n, S.walkSpeed);
+    else if (!strcmp(v, "twist"))  motion.start(G_TWIST, n, S.walkSpeed);
+    else if (!strcmp(v, "rock"))   motion.start(G_ROCK, n, S.walkSpeed);
     else if (!strcmp(v, "tiptoe")) motion.start(G_TIPTOE, n, S.walkSpeed);
     else if (!strcmp(v, "shake"))  motion.start(G_SHAKE, n, S.walkSpeed);
     else if (!strcmp(v, "dance"))  { eyes.setMood(M_EXCITED, 8000); motion.dance(S.walkSpeed); }
@@ -363,9 +404,10 @@ void handleCommand(const char* msg) {
     strlcpy(rpsBot, picks[b], sizeof(rpsBot));
     strlcpy(rpsYou, picks[y], sizeof(rpsYou));
     strlcpy(rpsRes, res, sizeof(rpsRes));
-    rpsUntil = millis() + 3500;
+    rpsStart = millis();
+    rpsUntil = rpsStart + 4200;                     // shake, reveal, react
     lastGame = millis();
-    eyes.setMood(!strcmp(res, "lose") ? M_HAPPY : !strcmp(res, "win") ? M_SAD : M_SURPRISED, 3500);
+    eyes.setMood(!strcmp(res, "lose") ? M_HAPPY : !strcmp(res, "win") ? M_SAD : M_SURPRISED, 6000);
     if (mode != MODE_PLAY) setMode(MODE_PLAY);
     sendEvent("rps", "bot", rpsBot, "res", rpsRes);
   }
@@ -383,7 +425,7 @@ void handleCommand(const char* msg) {
   }
 
   else if (!strcmp(c, "clock")) {                  // clock screen options
-    if (d["style"].is<int>()) S.clkStyle = constrain((int)d["style"], 0, 3);
+    if (d["style"].is<int>()) S.clkStyle = constrain((int)d["style"], 0, Eyes::CLOCK_STYLES - 1);
     if (d["h24"].is<bool>())  S.clk24 = d["h24"];
     if (d["sec"].is<bool>())  S.clkSec = d["sec"];
     if (d["date"].is<bool>()) S.clkDate = d["date"];
@@ -441,6 +483,26 @@ Screen   lastScreen = SCR_NONE;
 uint32_t lastKey = 0;
 int      prevTop = 0, prevBottom = SCREEN_H - 1;
 
+// Sends the clock with the user's picture behind it: every pixel the clock left
+// black shows the picture instead. The picture is read from flash 8 rows at a time.
+bool flushClockOverPicture() {
+  File f = LittleFS.open(BG_PATH, "r");
+  if (!f) return false;
+  if (f.size() != BG_BYTES) { f.close(); return false; }
+  static uint16_t rows[SCREEN_W * 8];
+  const uint8_t* fb = canvas->getFramebuffer();
+  const uint16_t* pal = canvas->getColorIndex();
+  for (int y = 0; y < SCREEN_H; y += 8) {
+    const size_t want = sizeof(rows);
+    if (f.read((uint8_t*)rows, want) != want) { f.close(); return false; }
+    const uint8_t* src = fb + (size_t)y * SCREEN_W;
+    for (int i = 0; i < SCREEN_W * 8; i++) { uint16_t c = pal[src[i]]; if (c) rows[i] = c; }
+    panel->draw16bitRGBBitmap(0, y, rows, SCREEN_W, 8);
+  }
+  f.close();
+  return true;
+}
+
 void flushRows(int y0, int y1) {
   if (!screenBuffered) return;
   y0 = constrain(y0, 0, SCREEN_H - 1); y1 = constrain(y1, y0, SCREEN_H - 1);
@@ -456,7 +518,8 @@ bool drawFrame() {
     scr = SCR_OTA; key = ota.percent() + 1000u * (uint32_t)ota.state() + (restartAt ? 7000u : 0u);
   }
   else if (notifUntil && now < notifUntil) { scr = SCR_NOTIF; key = notifSeq; }
-  else if (rpsUntil && now < rpsUntil)     { scr = SCR_RPS;   key = rpsUntil; }
+  else if (rpsUntil && now < rpsUntil)     { scr = SCR_RPS;                     // animated, ~25 fps
+    uint32_t t = now - rpsStart; key = t < Eyes::RPS_REVEAL + 480 ? t / 40 : 0xFFFFu; }
   else if (mode == MODE_SLEEP)             { scr = SCR_SLEEP; key = now / 80; }      // ~12 fps is plenty
   else if (mode == MODE_CLOCK)             { scr = SCR_CLOCK; key = timeSynced ? (millis() - millisAtSync) / (S.clkSec ? 1000 : 10000) : 0; }
   else                                     { scr = SCR_FACE; }
@@ -467,10 +530,10 @@ bool drawFrame() {
 
   if (scr == SCR_OTA) {
     int phase = restartAt || ota.state() == Ota::DONE ? 1 : ota.state() == Ota::FAILED ? 2 : 0;
-    eyes.drawOta(ota.percent(), phase, phase == 2 ? ota.error() : "");
+    eyes.drawOta(ota.percent(), phase, phase == 2 ? ota.error() : "", ota.kind() == Ota::FILE_DATA);
   }
   else if (scr == SCR_NOTIF) { eyes.drawNotification(nApp, nTitle, nMsg, nIcon); }
-  else if (scr == SCR_RPS) { eyes.drawRps(rpsYou, rpsBot, rpsRes); }
+  else if (scr == SCR_RPS) { eyes.drawRps(rpsBot, rpsRes, now - rpsStart); }
   else if (scr == SCR_SLEEP) { eyes.drawSleep(); }
   else if (scr == SCR_CLOCK) {
     int hh = 0, mm = 0, ss = 0; char date[24] = "";
@@ -485,6 +548,7 @@ bool drawFrame() {
     Eyes::ClockOpts o;
     o.style = S.clkStyle; o.h24 = S.clk24; o.sec = S.clkSec; o.date = S.clkDate; o.rgb = S.clkCol;
     eyes.drawClock(hh, mm, ss, date, timeSynced, o);
+    if (screenBuffered && bgReady() && flushClockOverPicture()) { lastScreen = scr; return true; }
   }
   else {
     eyes.drawFace();
@@ -524,6 +588,8 @@ void setup() {
   store.load(S);
 
   // Bluetooth first: it needs a big block of memory, the screen buffer comes after
+  fsOk = LittleFS.begin(true);                  // flash storage for the clock picture
+  Serial.printf("[storage] %s\n", fsOk ? "ready" : "not available (partition scheme without spiffs)");
   bleStarted = ble.begin(S.name);
   if (!bleStarted) Serial.println("!! Bluetooth did not start - the phone will not find the robot");
   ble.setOtaSink(otaPacket);

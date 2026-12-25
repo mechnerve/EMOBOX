@@ -9,7 +9,7 @@ import 'alerts_page.dart';
 import 'clock_section.dart';
 import 'robot_update_section.dart';
 
-const appVersion = '2.3.0';
+const appVersion = '2.4.0';
 
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});

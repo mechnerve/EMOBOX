@@ -14,7 +14,8 @@
 #include <ESP32Servo.h>
 #include "config.h"
 
-enum Gait : uint8_t { G_NONE, G_WALK_F, G_WALK_B, G_TURN_L, G_TURN_R, G_SWING, G_TIPTOE, G_SHAKE };
+enum Gait : uint8_t { G_NONE, G_WALK_F, G_WALK_B, G_TURN_L, G_TURN_R, G_SWING, G_TIPTOE, G_SHAKE,
+                     G_SWAY, G_TWIST, G_ROCK };   // the last three: balanced dance moves
 
 class Motion {
  public:
@@ -65,13 +66,15 @@ class Motion {
     begin_(g, steps, speed);
   }
 
-  // A little dance made of several moves.
+  // A little dance. Every move is SYMMETRIC (both legs mirror each other, so the
+  // weight always stays between the feet), small (max 14 deg) and slow at the
+  // turns of each sway; no foot is ever lifted. Moves blend into each other.
   void dance(uint8_t speed) {
     if (!ready_) return;
     queueLen_ = 0;
-    const Gait seq[] = {G_SWING, G_TIPTOE, G_TURN_L, G_SHAKE, G_TURN_R, G_SWING};
-    const uint8_t n[] = {3, 2, 2, 2, 2, 3};
-    for (int i = 1; i < 6; i++) { queue_[queueLen_] = seq[i]; queueN_[queueLen_] = n[i]; queueLen_++; }
+    const Gait seq[] = {G_SWAY, G_TWIST, G_ROCK, G_TWIST, G_SWAY};
+    const uint8_t n[] = {3, 3, 3, 2, 2};
+    for (int i = 1; i < 5; i++) { queue_[queueLen_] = seq[i]; queueN_[queueLen_] = n[i]; queueLen_++; }
     begin_(seq[0], n[0], speed);
   }
 
@@ -101,8 +104,8 @@ class Motion {
         }
       }
       if (gait_ != G_NONE) {
-        // fade in over the first half cycle, out over the last half cycle
-        float env = min(1.0f, min(t / 0.5f, (steps_ - t) / 0.5f));
+        // fade in at the start, out at the end (a whole cycle for dance moves)
+        float env = min(1.0f, min(t / fade_, (steps_ - t) / fade_));
         env = env * env * (3 - 2 * env);               // smoothstep
         float ph = t * TWO_PI;
         for (int i = 0; i < 4; i++) tgt_[i] = env * (O_[i] + A_[i] * sinf(ph + P_[i]));
@@ -129,6 +132,7 @@ class Motion {
   static constexpr int PINS[4] = {PIN_HIP_L, PIN_HIP_R, PIN_ANKLE_L, PIN_ANKLE_R};
   static constexpr float RATE_GAIT = 420.0f;   // deg/s while walking
   static constexpr float RATE_SOFT = 140.0f;   // deg/s when standing up / calibrating
+  static constexpr float RATE_DANCE = 90.0f;   // deg/s cap for dance moves (smooth, no jolts)
 
   bool settled() const {
     for (int i = 0; i < 4; i++) if (fabsf(tgt_[i] - pos_[i]) > 0.5f || fabsf(trimT_[i] - trim_[i]) > 0.5f) return false;
@@ -154,12 +158,19 @@ class Motion {
         if (g == G_TURN_R) { A_[0] = 10; A_[1] = 30; }
         break;
       }
-      case G_SWING:  A_[2] = 20; A_[3] = 20; O_[2] = 10; O_[3] = -10; break;
-      case G_TIPTOE: A_[2] = 20; A_[3] = 20; O_[2] = 20; O_[3] = -20; P_[2] = -90 * D; P_[3] = 90 * D; T_ = T_ * 2 / 3; break;
-      case G_SHAKE:  A_[0] = 25; A_[1] = 25; P_[1] = 180 * D; T_ = 600; break;
+      case G_SWING:  A_[2] = 16; A_[3] = 16; O_[2] = 8; O_[3] = -8; break;
+      case G_TIPTOE: A_[2] = 12; A_[3] = 12; O_[2] = 12; O_[3] = -12; P_[2] = -90 * D; P_[3] = 90 * D; break;
+      case G_SHAKE:  A_[0] = 14; A_[1] = 14; P_[1] = 180 * D; T_ = 800; break;
+      // ---- dance moves: symmetric, small, slow, feet stay on the ground
+      case G_SWAY:   A_[2] = 10; A_[3] = 10; break;                       // body rocks side to side
+      case G_TWIST:  A_[0] = 14; A_[1] = 14; break;                       // both feet swivel together
+      case G_ROCK:   A_[0] = 8; A_[1] = 8; A_[2] = 7; A_[3] = 7; P_[2] = 90 * D; P_[3] = 90 * D; break;  // sway + twist
       default: home(); return;
     }
-    rate_ = RATE_GAIT;
+    dancing_ = (g == G_SWAY || g == G_TWIST || g == G_ROCK);
+    if (dancing_ && T_ < 1400) T_ = 1400;      // dance never faster than 1.4 s per sway
+    fade_ = dancing_ ? 1.0f : 0.5f;
+    rate_ = dancing_ ? RATE_DANCE : RATE_GAIT;
     gait_ = g;
     t0_ = millis();
   }
@@ -188,6 +199,8 @@ class Motion {
   float    A_[4] = {0}, O_[4] = {0}, P_[4] = {0};
   float    pos_[4] = {0}, tgt_[4] = {0};          // degrees from straight
   float    rate_ = RATE_SOFT;
+  float    fade_ = 0.5f;                          // cycles to fade a move in / out
+  bool     dancing_ = false;
   uint32_t T_ = 1200, t0_ = 0, idleSince_ = 0, lastUpdate_ = 0;
   int      steps_ = 0;
   Gait     gait_ = G_NONE;

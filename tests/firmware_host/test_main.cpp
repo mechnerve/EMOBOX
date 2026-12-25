@@ -10,6 +10,7 @@ std::string g_ops;
 std::vector<uint8_t> g_flashImage; bool g_updateEndOk = true; int g_updateWriteFailAt = -1; UpdateClass Update;
 uint32_t g_slotSize = 0x140000; esp_ota_img_states_t g_runState = ESP_OTA_IMG_VALID; int g_markedValid = 0, g_bootSwitched = 0; bool g_otherValid = true;
 esp_reset_reason_t g_resetReason = ESP_RST_POWERON;
+std::map<std::string, std::vector<uint8_t>> g_files; bool g_fsMountOk = true; LittleFSSim LittleFS;
 uint16_t g_panelFB[240 * 240]; void (*g_panelFrameHook)() = nullptr;
 // start-up logo recording (frames written to /tmp/splash/ as raw RGB565 when SPLASH_DUMP is set)
 static int g_splashFrames = 0; static uint32_t g_splashFirst = 0, g_splashLast = 0;
@@ -89,9 +90,9 @@ static JsonDocument lastOta(size_t from) {
 }
 // returns the final "s" from the robot ("done" / "error" / "timeout")
 static std::string phoneSendsFirmware(const std::vector<uint8_t>& img, int lossPct, int dupPct, int payload = 240,
-                                      uint32_t crc = 0xFFFFFFFF, int* resends = nullptr) {
+                                      uint32_t crc = 0xFFFFFFFF, int* resends = nullptr, const char* kind = "ota") {
   size_t mark = g_sent.size();
-  char cmd[96]; snprintf(cmd, sizeof cmd, "{\"c\":\"ota_begin\",\"size\":%zu,\"crc\":%u}", img.size(), crc == 0xFFFFFFFF ? crcOf(img) : crc);
+  char cmd[96]; snprintf(cmd, sizeof cmd, "{\"c\":\"%s_begin\",\"size\":%zu,\"crc\":%u}", kind, img.size(), crc == 0xFFFFFFFF ? crcOf(img) : crc);
   phoneWrite(cmd); run(20);
   JsonDocument r = lastOta(mark);
   if (r["s"] != "ready") return std::string("error:") + (const char*)(r["msg"] | "");
@@ -133,7 +134,7 @@ static std::string phoneSendsFirmware(const std::vector<uint8_t>& img, int lossP
     }
   }
   size_t m4 = g_sent.size();
-  phoneWrite("{\"c\":\"ota_end\"}"); run(50);
+  { char e[40]; snprintf(e, sizeof e, "{\"c\":\"%s_end\"}", kind); phoneWrite(e); } run(50);
   JsonDocument e = lastOta(m4);
   if (e["s"] == "done") return "done";
   return std::string("error:") + (const char*)(e["msg"] | "");
@@ -205,12 +206,14 @@ int main(int argc, char** argv) {
   phoneWrite("{\"c\":\"rps\",\"v\":\"rock\"}"); run(200);
   JsonDocument ev; for (auto& s : g_sent) { JsonDocument x; deserializeJson(x, s); if (x["t"] == "ev") ev = x; }
   CHECK(ev["e"] == "rps" && !ev["bot"].isNull() && !ev["res"].isNull(), "rock-paper-scissors answers with result");
-  { std::string f = g_frames.back() + g_ops;
-    CHECK(f.find("txt:YOU") != std::string::npos && f.find("txt:ME") != std::string::npos, "game screen shows both hands (you / me)");
-    CHECK(f.find("txt:ROCK") == std::string::npos && f.find("txt:PAPER") == std::string::npos && f.find("txt:SCISSORS") == std::string::npos
-          && f.find("txt:I pick") == std::string::npos, "game picks are drawn as hand icons, not words");
+  { // shaking phase: the fist moves (many different pictures), no words at all
+    size_t f0 = g_frames.size(); run(1000);
+    CHECK(distinctFrames(f0) >= (g_directDraw ? 6 : 12), "game: robot's fist shakes (animated)");
+    run(800);   // revealed + settled
+    std::string f = g_directDraw ? g_ops : g_frames.back();
+    CHECK(f.find("txt:") == std::string::npos, "game shows only the robot's hand: no words, no player hand");
     int tris = 0; for (size_t q = 0; (q = f.find(";T", q)) != std::string::npos; q++) tris++;
-    CHECK(tris >= 20, "hand icons are drawn shapes"); }
+    CHECK(tris >= 10, "the robot's pick is a drawn hand icon"); }
   run(4000);
 
   phoneWrite("{\"c\":\"set\",\"sleep\":2,\"idle\":true,\"auto\":false,\"speed\":3,\"nsec\":5}"); run(100);
@@ -283,8 +286,8 @@ int main(int argc, char** argv) {
     phoneConnect(); run(300);
     phoneWrite("{\"c\":\"eyes\",\"col\":\"#33E0FF\",\"bright\":85}"); run(100);
     phoneWrite("{\"c\":\"time\",\"t\":1766584800,\"tz\":330}"); run(100);   // 24 Dec 2025 19:30 IST
-    const char* styles[] = {"digital", "classic", "minimal", "ring"};
-    for (int st = 0; st < 4; st++) {
+    const char* styles[] = {"digital", "classic", "minimal", "ring", "eyes", "rings", "flip", "roman"};
+    for (int st = 0; st < 8; st++) {
       char cmd[96]; snprintf(cmd, sizeof cmd, "{\"c\":\"clock\",\"style\":%d,\"show\":true}", st);
       phoneWrite(cmd); run(300);
       std::string f = g_directDraw ? g_ops : g_frames.back();
@@ -294,10 +297,13 @@ int main(int argc, char** argv) {
       bool ok = mode == MODE_CLOCK && f.size() > 50;
       if (st == 1) ok = ok && f.find("txt:12") != std::string::npos;               // classic has numerals
       if (st == 0) ok = ok && f.find("txt:7:30") != std::string::npos && f.find("txt:PM") != std::string::npos;
+      if (st == 4 || st == 6) ok = ok && f.find("txt:07") != std::string::npos && f.find("txt:30") != std::string::npos;
+      if (st == 5) ok = ok && f.find("txt:07:30") != std::string::npos;
+      if (st == 7) ok = ok && f.find("txt:XII") != std::string::npos && f.find("txt:VI") != std::string::npos;
       CHECK(ok, msg);
     }
     JsonDocument k = lastOf("clk");
-    CHECK(k["style"] == 3, "robot reports clock options back to the app");
+    CHECK(k["style"] == 7, "robot reports clock options back to the app");
     phoneWrite("{\"c\":\"clock\",\"style\":0,\"h24\":true,\"sec\":false,\"date\":false,\"col\":\"#FFD23F\"}"); run(300);
     { std::string f = g_directDraw ? g_ops : g_frames.back();
       CHECK(f.find("txt:19:30") != std::string::npos && f.find("txt:PM") == std::string::npos && f.find("DEC") == std::string::npos, "24-hour, no seconds, no date respected"); }
@@ -309,15 +315,21 @@ int main(int argc, char** argv) {
     phoneWrite("{\"c\":\"clock\",\"col\":\"\"}"); run(2000); store.load(t2);
     CHECK(t2.clkCol == 0, "clock colour can go back to eye colour");
     phoneWrite("{\"c\":\"clock\",\"style\":9}"); run(100);
-    CHECK(S.clkStyle == 3, "bad style number is clamped");
+    CHECK(S.clkStyle == 7, "bad style number is clamped");
     // game frames for the preview pictures
     const char* picks[] = {"rock", "paper", "scissors"};
     for (int i = 0; i < 3; i++) {
       char cmd[64]; snprintf(cmd, sizeof cmd, "{\"c\":\"rps\",\"v\":\"%s\"}", picks[i]);
-      phoneWrite(cmd); run(200);
-      char nm[64]; snprintf(nm, sizeof nm, "/tmp/frames/rps_%s_%s_%s.txt", rpsYou, rpsBot, rpsRes);
+      phoneWrite(cmd); run(220);
+      { char nm[64]; snprintf(nm, sizeof nm, "/tmp/frames/rpsanim_shake_%d.txt", i);
+        FILE* o = fopen(nm, "w"); if (o) { fputs((g_directDraw ? g_ops : g_frames.back()).c_str(), o); fclose(o); } }
+      run(1250);
+      { char nm[64]; snprintf(nm, sizeof nm, "/tmp/frames/rpsanim_pop_%d.txt", i);
+        FILE* o = fopen(nm, "w"); if (o) { fputs((g_directDraw ? g_ops : g_frames.back()).c_str(), o); fclose(o); } }
+      run(600);
+      char nm[64]; snprintf(nm, sizeof nm, "/tmp/frames/rpsanim_final_%s_%s.txt", rpsBot, rpsRes);
       FILE* o = fopen(nm, "w"); if (o) { fputs((g_directDraw ? g_ops : g_frames.back()).c_str(), o); fclose(o); }
-      run(4000);
+      run(3000);
     }
     phoneWrite("{\"c\":\"clock\",\"style\":1,\"h24\":false,\"sec\":true,\"date\":true}"); run(2000);
   }
@@ -442,6 +454,74 @@ int main(int argc, char** argv) {
     Settings t3; store.load(t3);
     CHECK(!t3.bootLogo && lastOf("cfg")["boot"] == false, "start-up logo can be switched off from the app (saved)");
     phoneWrite("{\"c\":\"set\",\"boot\":true}"); run(2000);
+  }
+
+  // ---- dance: smooth, small, balanced ----
+  {
+    printf("== dance balance\n");
+    phoneWrite("{\"c\":\"mode\",\"v\":\"pet\"}"); run(3000);
+    phoneWrite("{\"c\":\"move\",\"v\":\"dance\"}"); run(20);
+    int prev[4]; for (int i = 0; i < 4; i++) prev[i] = g_servo[i];
+    int maxStep = 0, maxDev = 0, maxAsym = 0, ms = 0;
+    while (motion.busy() && ms < 60000) {
+      run(20); ms += 20;
+      int dev[4];
+      for (int i = 0; i < 4; i++) {
+        maxStep = std::max(maxStep, abs(g_servo[i] - prev[i])); prev[i] = g_servo[i];
+        dev[i] = g_servo[i] - (90 + S.trim[i]); maxDev = std::max(maxDev, abs(dev[i]));
+      }
+      maxAsym = std::max(maxAsym, std::max(abs(dev[0] - dev[1]), abs(dev[2] - dev[3])));
+    }
+    printf("     dance %.1f s: biggest move per 20 ms %d deg, biggest angle %d deg, left/right difference %d deg\n",
+           ms / 1000.0, maxStep, maxDev, maxAsym);
+    CHECK(ms > 8000 && ms < 40000, "dance plays to the end and stops by itself");
+    CHECK(maxStep <= 2, "dance is smooth: no servo moves more than 2 deg in 20 ms (no jolts)");
+    CHECK(maxDev <= 15, "dance angles stay small (15 deg or less): no tipping over");
+    CHECK(maxAsym <= 1, "both legs always mirror each other: weight stays between the feet");
+    bool home = true; for (int i = 0; i < 4; i++) if (g_servo[i] != 90 + S.trim[i]) home = false;
+    CHECK(home && g_servoAttached == 4, "after the dance he stands straight and keeps holding");
+  }
+
+  // ---- clock background picture ----
+  {
+    printf("== clock background picture\n");
+    phoneWrite("{\"c\":\"get\"}"); run(50);
+    CHECK(lastOf("clk")["bgok"] == true && lastOf("clk")["bg"] == false, "robot says it can store a clock picture (none yet)");
+    std::vector<uint8_t> pic(240 * 240 * 2);
+    for (size_t i = 0; i < pic.size(); i += 2) { uint16_t c = (uint16_t)(0x1234 + i * 7); pic[i] = c & 255; pic[i + 1] = c >> 8; }
+    ESP.restarted = false;
+    std::string r = phoneSendsFirmware(pic, 2, 2, 240, 0xFFFFFFFF, nullptr, "bg");
+    CHECK(r == "done" && g_files["/clockbg.bin"] == pic, "240x240 picture arrives intact (2% packets lost) and is saved");
+    CHECK(!g_files.count("/clockbg.tmp"), "no temporary file left behind");
+    run(400);
+    CHECK(!ESP.restarted && !restartAt, "a picture never restarts the robot");
+    CHECK(mode == MODE_CLOCK && lastOf("clk")["bg"] == true, "robot jumps to the clock with the new picture");
+    Settings t4; run(500); store.load(t4);
+    CHECK(t4.clkBg, "picture setting saved (survives power off)");
+    // the clock is drawn OVER the picture: a clock pixel wins, an empty pixel shows the picture
+    canvas->getFramebuffer()[0] = 0; canvas->getFramebuffer()[240 * 120 + 120] = 7; canvas->getColorIndex()[7] = 0xF800;
+    redrawAll = true; run(1100);
+    uint16_t want0 = pic[0] | (pic[1] << 8);
+    CHECK(g_directDraw || (g_panelFB[0] == want0 && g_panelFB[240 * 120 + 120] == 0xF800),
+          "screen = clock on top of the picture (plain clock if there is no screen buffer)");
+    canvas->getFramebuffer()[240 * 120 + 120] = 0;
+    // refused: wrong size, damaged data (old picture kept)
+    r = phoneSendsFirmware(std::vector<uint8_t>(1000, 1), 0, 0, 240, 0xFFFFFFFF, nullptr, "bg");
+    CHECK(r.find("240") != std::string::npos, "picture of the wrong size is refused");
+    run(5000);
+    r = phoneSendsFirmware(pic, 0, 0, 240, 777, nullptr, "bg");
+    CHECK(r.rfind("error:checksum", 0) == 0 && g_files["/clockbg.bin"] == pic && !g_files.count("/clockbg.tmp"),
+          "damaged picture refused, the previous picture is kept");
+    run(5000);
+    phoneWrite("{\"c\":\"bg_clear\"}"); run(600);
+    store.load(t4);
+    CHECK(!g_files.count("/clockbg.bin") && !t4.clkBg && lastOf("clk")["bg"] == false, "picture can be removed (plain clock again)");
+    g_fsMountOk = false;   // (only checks the message; fsOk was decided at start-up)
+    auto fw = makeImage(50000, 21);
+    r = phoneSendsFirmware(fw, 0, 0);
+    CHECK(r == "done" && g_flashImage == fw, "firmware updates still work after picture transfers");
+    restartAt = 0; ESP.restarted = false; run(100);
+    phoneWrite("{\"c\":\"mode\",\"v\":\"pet\"}"); run(200);
   }
   printf("\n%d passed, %d failed\n", passes, fails);
   return fails ? 1 : 0;

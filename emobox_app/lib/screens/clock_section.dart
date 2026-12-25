@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../bot_link.dart';
+import '../clock_background.dart';
 import '../theme.dart';
 import '../widgets/clock_face.dart';
 
@@ -13,6 +14,10 @@ class ClockSection extends StatelessWidget {
     (2, 'Minimal', Icons.radio_button_unchecked),
     (0, 'Digital', Icons.pin_outlined),
     (3, 'Ring', Icons.donut_large),
+    (4, 'Eyes', Icons.visibility_outlined),
+    (5, 'Rings', Icons.data_usage),
+    (6, 'Flip', Icons.view_agenda_outlined),
+    (7, 'Roman', Icons.account_balance_outlined),
   ];
   // '' = same colour as the eyes
   static const colours = [
@@ -27,8 +32,9 @@ class ClockSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final link = BotLink.instance;
+    final bg = ClockBackground.instance;
     return ListenableBuilder(
-      listenable: link,
+      listenable: Listenable.merge([link, bg]),
       builder: (context, _) {
         final k = link.clk;
         final supported = k.isNotEmpty || !link.connected;
@@ -39,7 +45,7 @@ class ClockSection extends StatelessWidget {
         final col = (k['col'] as String?) ?? '';
         final eye = rgb(parseHex(link.cfg['col'] as String?, 0x33E0FF));
         final shown = col.isEmpty ? eye : rgb(parseHex(col, 0x33E0FF));
-        final digital = style == 0 || style == 3;
+        final digital = style == 0 || style == 3 || style == 4 || style == 5 || style == 6;
         void set(Map<String, dynamic> kv) => link.clockSetting({...kv, 'show': true});
 
         return GlowCard(
@@ -49,7 +55,9 @@ class ClockSection extends StatelessWidget {
               Center(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: ClockFacePreview(style: style, h24: h24, seconds: sec, date: date, color: shown),
+                  child: ClockFacePreview(
+                      style: style, h24: h24, seconds: sec, date: date, color: shown,
+                      background: bg.robotHasPicture || !link.connected ? bg.previewPng : null),
                 ),
               ),
               if (!supported)
@@ -111,6 +119,9 @@ class ClockSection extends StatelessWidget {
                 value: date,
                 onChanged: link.connected ? (v) => set({'date': v}) : null,
               ),
+              const SizedBox(height: 6),
+              const Divider(color: Emo.line),
+              _PictureControls(bg: bg, link: link),
               const SizedBox(height: 4),
               OutlinedButton.icon(
                 onPressed: link.connected ? () => link.send({'c': 'mode', 'v': 'clock'}) : null,
@@ -156,5 +167,66 @@ class _Swatch extends StatelessWidget {
         ]),
       ),
     );
+  }
+}
+
+
+/// "Clock picture": choose a photo for behind the clock, darken it, remove it.
+class _PictureControls extends StatelessWidget {
+  const _PictureControls({required this.bg, required this.link});
+  final ClockBackground bg;
+  final BotLink link;
+
+  @override
+  Widget build(BuildContext context) {
+    final can = bg.robotSupports && !bg.busy;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SizedBox(height: 6),
+      Row(children: [
+        const Icon(Icons.wallpaper, color: Emo.cyan, size: 20),
+        const SizedBox(width: 10),
+        const Expanded(child: Text('Clock picture', style: TextStyle(fontWeight: FontWeight.w700))),
+        if (bg.robotHasPicture)
+          TextButton(onPressed: can ? bg.remove : null, child: const Text('Remove')),
+      ]),
+      Text(
+        !link.connected
+            ? 'Connect to the robot to set a picture behind the clock.'
+            : !bg.robotSupports
+                ? 'Update the robot to 2.4 (Robot software, below) to use your own picture.'
+                : 'Your photo behind the clock (only on the clock screen). It is cropped to a circle and darkened so the time stays easy to read.',
+        style: const TextStyle(color: Emo.muted, fontSize: 12),
+      ),
+      Row(children: [
+        const Text('Darken', style: TextStyle(color: Emo.muted, fontSize: 12)),
+        Expanded(
+          child: Slider(
+            value: bg.dim,
+            min: 0,
+            max: 0.8,
+            divisions: 8,
+            label: '${(bg.dim * 100).round()} %',
+            onChanged: bg.busy ? null : bg.setDim,
+          ),
+        ),
+      ]),
+      if (bg.busy) ...[
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(value: bg.progress > 0 ? bg.progress : null, minHeight: 6),
+        ),
+        const SizedBox(height: 6),
+      ],
+      if (bg.message.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Text(bg.message, style: const TextStyle(color: Emo.muted, fontSize: 12)),
+        ),
+      FilledButton.tonalIcon(
+        onPressed: can ? bg.chooseAndSend : null,
+        icon: const Icon(Icons.photo_library_outlined),
+        label: Text(bg.robotHasPicture ? 'Choose another photo' : 'Choose a photo'),
+      ),
+    ]);
   }
 }

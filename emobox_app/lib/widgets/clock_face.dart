@@ -1,15 +1,18 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-/// Live preview of the robot's clock screen. Same four styles as the firmware:
-/// 0 digital, 1 classic analog, 2 minimal analog, 3 ring.
+/// Live preview of the robot's clock screen. Same eight styles as the firmware:
+/// 0 digital, 1 classic, 2 minimal, 3 ring, 4 eyes, 5 rings, 6 flip, 7 roman.
+/// [background] = the user's picture (PNG, already darkened like on the robot).
 class ClockFacePreview extends StatefulWidget {
   final int style;
   final bool h24, seconds, date;
   final Color color;
   final double size;
+  final Uint8List? background;
   const ClockFacePreview({
     super.key,
     required this.style,
@@ -18,6 +21,7 @@ class ClockFacePreview extends StatefulWidget {
     required this.date,
     required this.color,
     this.size = 190,
+    this.background,
   });
 
   @override
@@ -51,8 +55,13 @@ class _ClockFacePreviewState extends State<ClockFacePreview> {
         border: Border.all(color: const Color(0xFF1E2A36), width: 5),
         boxShadow: [BoxShadow(color: widget.color.withValues(alpha: .25), blurRadius: 28)],
       ),
-      child: CustomPaint(
-        painter: _ClockPainter(widget.style, widget.h24, widget.seconds, widget.date, widget.color, _now),
+      child: ClipOval(
+        child: Stack(fit: StackFit.expand, children: [
+          if (widget.background != null) Image.memory(widget.background!, fit: BoxFit.cover, gaplessPlayback: true),
+          CustomPaint(
+            painter: _ClockPainter(widget.style, widget.h24, widget.seconds, widget.date, widget.color, _now),
+          ),
+        ]),
       ),
     );
   }
@@ -80,8 +89,13 @@ class _ClockPainter extends CustomPainter {
     Offset at(double a, double r) => ctr + Offset(math.cos(a) * r, math.sin(a) * r);
     double ang(double frac) => frac * 2 * math.pi - math.pi / 2;
 
-    if (style == 1 || style == 2) {
-      final classic = style == 1;
+    if (style == 4 || style == 5 || style == 6) {
+      _fancy(c, white, muted, dim, dateLine, at, ang);
+      return;
+    }
+    if (style == 1 || style == 2 || style == 7) {
+      final roman = style == 7;
+      final classic = style == 1 || roman;
       for (var i = 0; i < 60; i++) {
         final a = ang(i / 60);
         if (i % 5 == 0) {
@@ -95,7 +109,13 @@ class _ClockPainter extends CustomPainter {
           c.drawCircle(at(a, 108), 1.2, Paint()..color = dim);
         }
       }
-      if (classic) {
+      if (roman) {
+        const r = ['XII', 'I', 'II', 'III', 'IIII', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
+        for (var i = 0; i < 12; i++) {
+          final big = i % 3 == 0;
+          _text(c, r[i], at(ang(i / 12), big ? 70 : 80), big ? 17 : 10, big ? white : muted, bold: big);
+        }
+      } else if (classic) {
         _text(c, '12', const Offset(120, 42), 26, white);
         _text(c, '6', const Offset(120, 202), 26, white);
         _text(c, '3', const Offset(197, 121), 26, white);
@@ -146,6 +166,57 @@ class _ClockPainter extends CustomPainter {
     }
     if (ap.isNotEmpty) _text(c, ap, const Offset(120, 74), 16, muted);
     if (date) _text(c, dateLine, const Offset(120, 166), 16, muted);
+  }
+
+  void _fancy(Canvas c, Color white, Color muted, Color dim, String dateLine,
+      Offset Function(double, double) at, double Function(double) ang) {
+    var h = t.hour;
+    var ap = '';
+    if (!h24) {
+      ap = h < 12 ? 'AM' : 'PM';
+      h = h % 12;
+      if (h == 0) h = 12;
+    }
+    final hs = h.toString().padLeft(2, '0'), ms = t.minute.toString().padLeft(2, '0');
+    if (style == 4) {                                   // eyes
+      for (final x in [120 - 6 - 80.0, 126.0]) {
+        c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(x, 63, 80, 98), const Radius.circular(28)), Paint()..color = acc);
+      }
+      _text(c, hs, const Offset(80, 112), 40, Colors.black, bold: true);
+      _text(c, ms, const Offset(166, 112), 40, Colors.black, bold: true);
+      if (sec && t.second.isEven) {
+        c.drawCircle(const Offset(120, 98), 3, Paint()..color = white);
+        c.drawCircle(const Offset(120, 122), 3, Paint()..color = white);
+      }
+      if (ap.isNotEmpty) _text(c, ap, const Offset(120, 50), 16, muted);
+      if (date) _text(c, dateLine, const Offset(120, 186), 16, muted);
+    } else if (style == 5) {                            // rings
+      const ctr = Offset(120, 120);
+      final mA = (t.minute + (sec ? t.second / 60 : 0)) / 60, hA = ((t.hour % 12) + t.minute / 60) / 12;
+      Paint ring(Color col, double w) => Paint()..color = col..style = PaintingStyle.stroke..strokeWidth = w;
+      c.drawCircle(ctr, 107, ring(dim, 12));
+      c.drawCircle(ctr, 89, ring(acc.withValues(alpha: .14), 10));
+      c.drawArc(Rect.fromCircle(center: ctr, radius: 107), -math.pi / 2, mA * 2 * math.pi, false, ring(acc, 12));
+      c.drawArc(Rect.fromCircle(center: ctr, radius: 89), -math.pi / 2, hA * 2 * math.pi, false, ring(white, 10));
+      if (sec) c.drawCircle(at(ang(t.second / 60), 107), 5, Paint()..color = white);
+      _text(c, '$hs:$ms', const Offset(120, 116), 34, white, bold: true);
+      if (ap.isNotEmpty) _text(c, ap, const Offset(120, 82), 15, muted);
+      if (date) _text(c, dateLine, const Offset(120, 146), 11, muted);
+    } else {                                            // flip cards
+      const card = Color(0xFF2A3240), hinge = Color(0xFF11151C);
+      for (final (x, s) in [(24.0, hs), (126.0, ms)]) {
+        c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(x, 68, 90, 104), const Radius.circular(12)), Paint()..color = card);
+        _text(c, s, Offset(x + 45, 120), 50, white, bold: true);
+        c.drawRect(Rect.fromLTWH(x, 119, 90, 3), Paint()..color = hinge);
+      }
+      if (ap.isNotEmpty) _text(c, ap, const Offset(120, 52), 16, muted);
+      if (sec) {
+        c.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(60, 182, 120, 4), const Radius.circular(2)), Paint()..color = dim);
+        c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(60, 182, math.max(4, 120 * t.second / 59), 4), const Radius.circular(2)),
+            Paint()..color = acc);
+      }
+      if (date) _text(c, dateLine, Offset(120, sec ? 202 : 192), 16, muted);
+    }
   }
 
   void _hand(Canvas c, double a, double len, double tail, double w, Color col) {
