@@ -24,6 +24,7 @@ static void splashHook() {
 }
 bool g_gfxBeginOk = true; std::pair<int,int> g_lastBand; bool g_bufferOk = true; bool g_directDraw = false;
 int g_servo[4] = {90, 90, 90, 90}, g_servoAttached = 0, g_servoWrites = 0;
+int g_servoUs[4] = {1450, 1450, 1450, 1450};
 std::map<std::string, std::vector<uint8_t>> g_nvs;
 std::vector<std::string> g_sent;
 int g_conns = 0;
@@ -463,28 +464,42 @@ int main(int argc, char** argv) {
     phoneWrite("{\"c\":\"set\",\"boot\":true}"); run(2000);
   }
 
-  // ---- dance: smooth, small, balanced ----
+  // ---- dance: on the beat, full size, balanced, smooth ----
   {
     printf("== dance balance\n");
     phoneWrite("{\"c\":\"mode\",\"v\":\"pet\"}"); run(3000);
     phoneWrite("{\"c\":\"move\",\"v\":\"dance\"}"); run(20);
-    int prev[4]; for (int i = 0; i < 4; i++) prev[i] = g_servo[i];
-    int maxStep = 0, maxDev = 0, maxAsym = 0, ms = 0;
+    auto deg = [](int i) { return (g_servoUs[i] - 500) * 180.0 / 1900.0 - 90 - S.trim[i]; };   // exact angle
+    double prev[4]; for (int i = 0; i < 4; i++) prev[i] = deg(i);
+    double maxStep = 0, maxHip = 0, maxAnk = 0, maxSlide = 0, maxBob = 0, hipDiff = 0;
+    int ms = 0, big = 0, n = 0, holds = 0; bool still = false;
+    FILE* dump = getenv("DANCE_DUMP") ? fopen("/tmp/dance.csv", "w") : nullptr;
     while (motion.busy() && ms < 60000) {
-      run(20); ms += 20;
-      int dev[4];
-      for (int i = 0; i < 4; i++) {
-        maxStep = std::max(maxStep, abs(g_servo[i] - prev[i])); prev[i] = g_servo[i];
-        dev[i] = g_servo[i] - (90 + S.trim[i]); maxDev = std::max(maxDev, abs(dev[i]));
-      }
-      maxAsym = std::max(maxAsym, std::max(abs(dev[0] - dev[1]), abs(dev[2] - dev[3])));
+      run(20); ms += 20; n++;
+      double d[4], step = 0;
+      for (int i = 0; i < 4; i++) { d[i] = deg(i); step = std::max(step, fabs(d[i] - prev[i])); prev[i] = d[i]; }
+      maxStep = std::max(maxStep, step);
+      maxHip = std::max(maxHip, std::max(fabs(d[0]), fabs(d[1])));
+      maxAnk = std::max(maxAnk, std::max(fabs(d[2]), fabs(d[3])));
+      maxSlide = std::max(maxSlide, fabs(d[2] + d[3]) / 2);      // ankles together: body slides sideways
+      maxBob = std::max(maxBob, fabs(d[2] - d[3]) / 2);          // ankles mirrored: body bobs up
+      hipDiff = std::max(hipDiff, fabs(d[0] - d[1]));
+      if (std::max(std::max(fabs(d[0]), fabs(d[1])), std::max(fabs(d[2]), fabs(d[3]))) >= 7) big++;
+      bool nowStill = step < 0.05 && std::max(fabs(d[0]), fabs(d[2])) > 5;   // holding a pose
+      if (nowStill && !still) holds++;
+      still = nowStill;
+      if (dump) fprintf(dump, "%d,%.2f,%.2f,%.2f,%.2f\n", ms, d[0], d[1], d[2], d[3]);
     }
-    printf("     dance %.1f s: biggest move per 20 ms %d deg, biggest angle %d deg, left/right difference %d deg\n",
-           ms / 1000.0, maxStep, maxDev, maxAsym);
-    CHECK(ms > 8000 && ms < 40000, "dance plays to the end and stops by itself");
-    CHECK(maxStep <= 2, "dance is smooth: no servo moves more than 2 deg in 20 ms (no jolts)");
-    CHECK(maxDev <= 15, "dance angles stay small (15 deg or less): no tipping over");
-    CHECK(maxAsym <= 1, "both legs always mirror each other: weight stays between the feet");
+    if (dump) fclose(dump);
+    printf("     dance %.1f s: biggest step %.1f deg/20 ms, hips %.1f, ankles %.1f (slide %.1f, bob %.1f), "
+           "full-size %d%% of the time, %d held poses\n", ms / 1000.0, maxStep, maxHip, maxAnk, maxSlide, maxBob,
+           100 * big / std::max(1, n), holds);
+    CHECK(ms > 15000 && ms < 40000, "dance plays to the end and stops by itself");
+    CHECK(maxStep <= 4.2, "dance is smooth: no servo moves more than 4 deg in 20 ms (200 deg/s cap, eased)");
+    CHECK(maxAnk <= 13.5 && maxSlide <= 12.5 && maxBob <= 9.5, "ankles stay small: feet stay flat on the floor");
+    CHECK(maxHip <= 18.5 && hipDiff < 0.5, "hips always turn together (weight stays between the feet)");
+    CHECK(100 * big / std::max(1, n) >= 60, "moves run at full size most of the time (2.4 faded them to half)");
+    CHECK(holds >= 15, "moves hit a pose on the beat and hold it (not one mushy sine)");
     bool home = true; for (int i = 0; i < 4; i++) if (g_servo[i] != 90 + S.trim[i]) home = false;
     CHECK(home && g_servoAttached == 4, "after the dance he stands straight and keeps holding");
   }
@@ -536,6 +551,33 @@ int main(int argc, char** argv) {
     phoneWrite("{\"c\":\"rps\",\"v\":\"rock\"}");
     for (int k = 0; k < 135; k++) { run(40); char nm[64]; snprintf(nm, sizeof nm, "/tmp/rpsvid/f%03d.txt", k);
       FILE* o = fopen(nm, "w"); if (o) { fputs((g_directDraw ? g_ops : g_frames.back()).c_str(), o); fclose(o); } }
+  }
+
+  if (getenv("DANCEFACE_DUMP")) {   // the dancing face, for a quick look
+    phoneWrite("{\"c\":\"mode\",\"v\":\"pet\"}"); run(3000);
+    phoneWrite("{\"c\":\"move\",\"v\":\"dance\"}");
+    for (int k = 0; k < 400; k++) { run(40); char nm[64]; snprintf(nm, sizeof nm, "/tmp/dancevid/f%03d.txt", k);
+      FILE* o = fopen(nm, "w"); if (o) { fputs((g_directDraw ? g_ops : g_frames.back()).c_str(), o); fclose(o); } }
+  }
+
+  if (getenv("WALK_DUMP")) {   // servo angles while walking, for a preview video
+    FILE* o = fopen("/tmp/walk.csv", "w");
+    phoneWrite("{\"c\":\"mode\",\"v\":\"pet\"}"); run(3000);
+    const char* moves[] = {"{\"c\":\"move\",\"v\":\"fwd\",\"n\":4}", "{\"c\":\"move\",\"v\":\"left\",\"n\":2}",
+                           "{\"c\":\"move\",\"v\":\"right\",\"n\":2}", "{\"c\":\"move\",\"v\":\"back\",\"n\":2}"};
+    const char* names[] = {"walk forward", "turn left", "turn right", "walk back"};
+    uint32_t t = 0;
+    for (int m = 0; m < 4; m++) {
+      phoneWrite(moves[m]);
+      int quiet = 0;
+      for (int k = 0; k < 3000 && quiet < 15; k++) {
+        run(20); t += 20;
+        fprintf(o, "%u,%s,%d,%d,%d,%d\n", t, names[m], g_servo[0] - 90 - S.trim[0], g_servo[1] - 90 - S.trim[1],
+                g_servo[2] - 90 - S.trim[2], g_servo[3] - 90 - S.trim[3]);
+        quiet = motion.busy() ? 0 : quiet + 1;
+      }
+    }
+    fclose(o);
   }
   printf("\n%d passed, %d failed\n", passes, fails);
   return fails ? 1 : 0;

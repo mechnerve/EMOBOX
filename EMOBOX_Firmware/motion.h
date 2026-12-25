@@ -16,7 +16,8 @@
 
 enum Gait : uint8_t { G_NONE, G_WALK_F, G_WALK_B, G_TURN_L, G_TURN_R, G_SWING, G_TIPTOE, G_SHAKE,
                      G_SWAY, G_TWIST, G_ROCK,     // balanced dance moves
-                     G_PUMP };                    // small body bob in time with the game's beats
+                     G_PUMP,                      // small body bob in time with the game's beats
+                     G_DANCE };                   // the choreographed dance (beat engine below)
 
 class Motion {
  public:
@@ -67,17 +68,32 @@ class Motion {
     begin_(g, steps, speed);
   }
 
-  // A little dance. Every move is SYMMETRIC (both legs mirror each other, so the
-  // weight always stays between the feet), small (max 14 deg) and slow at the
-  // turns of each sway; no foot is ever lifted. Moves blend into each other.
+  // The dance (2.5). Seen on the real robot, 2.4's dance hardly showed: every
+  // move faded in and out over a whole cycle (so most of it ran at half size
+  // or less) and small slow sines get lost in the MG90S gear play. Now it is
+  // danced to a beat: each move snaps to a pose on the beat and HOLDS it (eased
+  // in and out, so no jolts), moves at full size and blends straight into the
+  // next. Every move keeps both feet flat on the floor and the weight between
+  // them: the ankles either tilt together (body slides sideways, stays level)
+  // or mirror each other (body bobs up and down); hips always turn together.
   void dance(uint8_t speed) {
     if (!ready_) return;
     queueLen_ = 0;
-    const Gait seq[] = {G_SWAY, G_TWIST, G_ROCK, G_TWIST, G_SWAY};
-    const uint8_t n[] = {3, 3, 3, 2, 2};
-    for (int i = 1; i < 5; i++) { queue_[queueLen_] = seq[i]; queueN_[queueLen_] = n[i]; queueLen_++; }
-    begin_(seq[0], n[0], speed);
+    attachAll();
+    holdPower_ = false;
+    speed_ = constrain(speed, 1, 3);
+    static const uint16_t beats[] = {600, 600, 540, 480};
+    beatMs_ = beats[speed_];
+    dancing_ = true;
+    rate_ = RATE_DANCE;
+    gait_ = G_DANCE;
+    t0_ = millis();
   }
+
+  // Beat position while dancing (beats since the start), else -1. For the face.
+  float danceBeat() const { return gait_ == G_DANCE ? float(millis() - t0_) / beatMs_ : -1.0f; }
+  // How far the body is slid sideways right now, -1..1 (for the face).
+  float lean() const { return constrain((pos_[2] + pos_[3]) / (2.0f * AMP_SWAY), -1.0f, 1.0f); }
 
   Gait gait() const { return gait_; }
   bool busy() const { return gait_ != G_NONE || !settled(); }
@@ -91,7 +107,11 @@ class Motion {
     if (!ready_) return;
     if (dt > 0.1f) dt = 0.1f;
 
-    if (gait_ != G_NONE) {
+    if (gait_ == G_DANCE) {
+      float b = float(now - t0_) / float(beatMs_);
+      if (b >= totalBeats()) home();
+      else danceTargets(b, tgt_);
+    } else if (gait_ != G_NONE) {
       float t = float(now - t0_) / float(T_);          // cycles since start
       if (t >= steps_) {
         if (queueLen_ > 0) {
@@ -133,7 +153,52 @@ class Motion {
   static constexpr int PINS[4] = {PIN_HIP_L, PIN_HIP_R, PIN_ANKLE_L, PIN_ANKLE_R};
   static constexpr float RATE_GAIT = 420.0f;   // deg/s while walking
   static constexpr float RATE_SOFT = 140.0f;   // deg/s when standing up / calibrating
-  static constexpr float RATE_DANCE = 90.0f;   // deg/s cap for dance moves (smooth, no jolts)
+  static constexpr float RATE_DANCE = 200.0f;  // deg/s cap while dancing (the eased hits stay below it)
+
+  // ---- dance engine --------------------------------------------------------
+  //  BOUNCE  ankles mirror: body bobs up on every beat
+  //  SWAY    ankles together: body slides left / right and holds, one per beat
+  //  TWIST   hips together: body turns left / right and holds
+  //  GROOVE  slide on the beat, turn on the off-beat
+  //  WIGGLE  quick little turns (two per beat) while bobbing
+  enum DMove : uint8_t { D_BOUNCE, D_SWAY, D_TWIST, D_GROOVE, D_WIGGLE };
+  struct DStep { uint8_t move, beats; };
+  static constexpr float AMP_SWAY = 12, AMP_TWIST = 18, AMP_BOB = 9;   // degrees
+  static constexpr DStep CHOREO[] = {{D_BOUNCE, 4}, {D_SWAY, 8}, {D_TWIST, 8}, {D_GROOVE, 8},
+                                     {D_WIGGLE, 6}, {D_SWAY, 4}, {D_BOUNCE, 4}};
+  static constexpr int N_STEPS = sizeof(CHOREO) / sizeof(CHOREO[0]);
+  static float totalBeats() { int n = 0; for (int i = 0; i < N_STEPS; i++) n += CHOREO[i].beats; return n; }
+  static float ease(float x) { x = constrain(x, 0.0f, 1.0f); return x * x * x * (x * (x * 6 - 15) + 10); }
+  // snap to +1 / -1 on alternate beats, eased over the first `f` of the beat, then hold
+  static float hit(float b, float f) {
+    if (b < 0) return 0;
+    int k = (int)floorf(b); float u = b - k;
+    float to = (k & 1) ? -1.0f : 1.0f, from = k <= 0 ? 0.0f : -to;
+    return from + (to - from) * ease(u / f);
+  }
+  static float bob(float b) { float u = b - floorf(b); float s = sinf(PI * u); return s * s; }  // 0 -> 1 -> 0 each beat
+  static void moveAt(uint8_t m, float b, float* o) {   // o = hipL, hipR, ankL, ankR
+    float h = 0, a = 0, r = 0;
+    switch (m) {
+      case D_BOUNCE: r = AMP_BOB * bob(b); break;
+      case D_SWAY:   a = AMP_SWAY * hit(b, 0.55f); break;
+      case D_TWIST:  h = AMP_TWIST * hit(b, 0.5f); break;
+      case D_GROOVE: a = 9 * hit(b, 0.55f); h = 12 * hit(b - 0.5f, 0.5f); break;
+      case D_WIGGLE: h = 10 * hit(2 * b, 0.6f); r = 6 * bob(b); break;
+    }
+    o[0] = h; o[1] = h; o[2] = a + r; o[3] = a - r;
+  }
+  static void danceTargets(float b, float* o) {
+    int i = 0; float s = 0;
+    while (i < N_STEPS - 1 && b >= s + CHOREO[i].beats) { s += CHOREO[i].beats; i++; }
+    float lb = b - s;
+    moveAt(CHOREO[i].move, lb, o);
+    // every move starts from standing and, on its last beat, glides back to
+    // standing: the next move then starts cleanly on the beat (no blips)
+    float back = 1.0f - ease((lb - (CHOREO[i].beats - 1)) / 0.55f);
+    float env = ease(b / 1.0f) * back;          // first beat starts gently
+    for (int j = 0; j < 4; j++) o[j] *= env;
+  }
 
   bool settled() const {
     for (int i = 0; i < 4; i++) if (fabsf(tgt_[i] - pos_[i]) > 0.5f || fabsf(trimT_[i] - trim_[i]) > 0.5f) return false;
@@ -171,15 +236,17 @@ class Motion {
     }
     dancing_ = (g == G_SWAY || g == G_TWIST || g == G_ROCK);
     if (dancing_ && T_ < 1400) T_ = 1400;      // dance never faster than 1.4 s per sway
-    fade_ = dancing_ ? 1.0f : (g == G_PUMP ? 0.3f : 0.5f);
+    fade_ = (g == G_PUMP) ? 0.3f : 0.5f;      // half a cycle: moves reach full size quickly
     rate_ = (dancing_ || g == G_PUMP) ? RATE_DANCE : RATE_GAIT;
     gait_ = g;
     t0_ = millis();
   }
 
+  // Pulse width, not whole degrees: write(int) moves in 1-degree stair steps,
+  // which shows as stutter in slow moves. 500..2400 us = 0..180 deg (~0.1 deg).
   void out(int i) {
-    int a = 90 + (int)lroundf(trim_[i] + SERVO_DIR[i] * pos_[i]);
-    s_[i].write(constrain(a, 10, 170));
+    float a = constrain(90.0f + trim_[i] + SERVO_DIR[i] * pos_[i], 10.0f, 170.0f);
+    s_[i].writeMicroseconds((int)lroundf(500.0f + a * (1900.0f / 180.0f)));
   }
 
   void attachAll() {
@@ -203,6 +270,7 @@ class Motion {
   float    rate_ = RATE_SOFT;
   float    fade_ = 0.5f;                          // cycles to fade a move in / out
   bool     dancing_ = false;
+  uint16_t beatMs_ = 600;
   uint32_t T_ = 1200, t0_ = 0, idleSince_ = 0, lastUpdate_ = 0;
   int      steps_ = 0;
   Gait     gait_ = G_NONE;

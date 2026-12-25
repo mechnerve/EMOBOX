@@ -39,6 +39,9 @@ class Eyes {
   void setIdle(bool on) { idle_ = on; }
   void lookAt(float x, float y) { tx_ = constrain(x, -1.f, 1.f); ty_ = constrain(y, -1.f, 1.f); nextLook_ = millis() + 2500; }
   void blink() { blinkStart_ = millis(); }
+  // While dancing: beat position (beats since the start, -1 = not dancing) and
+  // how far the body is slid sideways (-1..1). The eyes hop to the beat.
+  void setDance(float beat, float lean) { beat_ = beat; lean_ = lean; }
 
   uint16_t color(uint32_t rgb, int pctExtra = 100) const {
     int k = bright_ * pctExtra / 100;
@@ -61,6 +64,7 @@ class Eyes {
       if (random(3) == 0) { tx_ = 0; ty_ = 0; }
       nextLook_ = now + random(1200, 4000);
     }
+    if (beat_ >= 0) { tx_ = 0; ty_ = 0; }       // dancing: look straight ahead
     // soft spring: quick glance, small overshoot, settle
     vx_ = vx_ * 0.55f + (tx_ - gx_) * 0.28f;  vy_ = vy_ * 0.55f + (ty_ - gy_) * 0.28f;
     gx_ += vx_; gy_ += vy_;
@@ -81,6 +85,17 @@ class Eyes {
     int gap = int(22 * s);
     int ox = int((gx_ + jx) * 22), oy = int((gy_ + jy) * 16);
     int bounce = (mood_ == M_EXCITED) ? int(sinf(now / 90.0f) * 6) : 0;
+    bool dancing = beat_ >= 0;
+    float bu = dancing ? beat_ - floorf(beat_) : 0;
+    if (dancing) {
+      // hop up between beats, land ON the beat with a little squash, lean with the body
+      bounce = -int(12 * sinf(PI * bu));
+      float sq = bu < 0.22f ? 1.0f - bu / 0.22f : 0.0f;
+      sq = sq * sq;
+      h = int(h * (1.0f - 0.22f * sq)); w = int(w * (1.0f + 0.10f * sq));
+      ox += int(lean_ * 10);
+      blinkK = 1.0f;                           // no blinking mid-dance
+    }
     if (mood_ == M_SURPRISED) { w = int(w * 1.15f); h = int(h * 1.15f); r = w / 2; }
     if (mood_ == M_SLEEPY) blinkK = min(blinkK, 0.45f);
 
@@ -109,6 +124,25 @@ class Eyes {
           c_->fillTriangle(x0 - 2, y0 - 2, x0 + w + 2, y0 - 2, side < 0 ? x0 + w + 2 : x0 - 2, y0 + int(eh * 0.5f), 0x0000); break;
         default: break;
       }
+    }
+    if (dancing) drawNotes(col, bandY0_);
+  }
+
+  // Two music notes that float up and fade, a new one every two beats.
+  void drawNotes(uint16_t col, int eyeTop) {
+    for (int k = 0; k < 2; k++) {
+      float b = beat_ / 2.0f + k * 0.5f;
+      int n = (int)floorf(b); float u = b - n;               // u: 0..1 life of this note
+      int side = k ? 1 : -1;                                   // left and right take turns
+      int x = SCREEN_W / 2 + side * (50 + int(6 * sinf(u * 6.0f))) - 5;   // above the eyes
+      int y = eyeTop - 4 - int(u * 40);
+      int k100 = int(100 * (u < 0.15f ? u / 0.15f : u > 0.7f ? (1 - u) / 0.3f : 1));
+      if (k100 <= 3) continue;
+      uint16_t c = color(rgb_, k100 * 80 / 100);
+      c_->fillEllipse(x, y, 6, 5, c);                       // head
+      c_->fillRoundRect(x + 4, y - 20, 3, 20, 1, c);        // stem
+      c_->fillTriangle(x + 6, y - 20, x + 15, y - 12, x + 6, y - 13, c);   // flag
+      markBand(y - 23, y + 7);
     }
   }
 
@@ -558,6 +592,7 @@ class Eyes {
   Mood target() const { return hasPending_ ? pending_ : mood_; }
   void markBand(int a, int b) { bandY0_ = constrain(min(bandY0_, a), 0, SCREEN_H - 1); bandY1_ = constrain(max(bandY1_, b), 0, SCREEN_H - 1); }
 
+  float beat_ = -1, lean_ = 0;
   Arduino_GFX* c_ = nullptr;
   uint32_t rgb_ = 0x33E0FF;
   uint8_t  size_ = 100, bright_ = 85;

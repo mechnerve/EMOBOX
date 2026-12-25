@@ -369,7 +369,7 @@ void handleCommand(const char* msg) {
     else if (!strcmp(v, "rock"))   motion.start(G_ROCK, n, S.walkSpeed);
     else if (!strcmp(v, "tiptoe")) motion.start(G_TIPTOE, n, S.walkSpeed);
     else if (!strcmp(v, "shake"))  motion.start(G_SHAKE, n, S.walkSpeed);
-    else if (!strcmp(v, "dance"))  { eyes.setMood(M_EXCITED, 8000); motion.dance(S.walkSpeed); }
+    else if (!strcmp(v, "dance"))  { eyes.setMood(M_EXCITED, 27000); motion.dance(S.walkSpeed); }   // whole dance
     else                           { holdUntil = 0; motion.stop(); }
   }
 
@@ -552,6 +552,7 @@ bool drawFrame() {
     if (screenBuffered && bgReady() && flushClockOverPicture()) { lastScreen = scr; return true; }
   }
   else {
+    eyes.setDance(motion.danceBeat(), motion.lean());
     eyes.drawFace();
     int top = eyes.bandTop(), bottom = eyes.bandBottom();
     lastScreen = scr;
