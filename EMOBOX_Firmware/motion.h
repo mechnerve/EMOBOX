@@ -5,7 +5,9 @@
 //  made gentle for a small robot:
 //   * every servo moves at a capped speed, so nothing ever jumps or jerks
 //   * each move fades in over the first half step and out over the last
-//   * after moving, the legs glide back to standing, then the servos rest
+//   * after moving, the legs glide back to standing and KEEP HOLDING it: an
+//     unpowered MG90S has no holding force, so the robot's own weight would
+//     fold the ankles (the "collapsed feet" pose seen after moves before 2.3.1)
 // ============================================================================
 #pragma once
 #include <Arduino.h>
@@ -118,12 +120,9 @@ class Motion {
       out(i);
     }
 
-    if (gait_ == G_NONE && settled()) {
-      // let the servos rest (no buzzing, saves power) a moment after the last move
-      if (!holdPower_ && now - idleSince_ > 1500) detachAll();
-    } else {
-      idleSince_ = now;
-    }
+    // Standing still: the servos stay powered and hold the pose. (Up to 2.3.0
+    // they were switched off 1.5 s after each move, and the robot sagged.)
+    if (!(gait_ == G_NONE && settled())) idleSince_ = now;
   }
 
  private:

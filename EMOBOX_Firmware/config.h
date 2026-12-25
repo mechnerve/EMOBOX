@@ -4,7 +4,7 @@
 // ============================================================================
 #pragma once
 
-#define FW_VERSION "2.3.0"
+#define FW_VERSION "2.3.1"
 
 // ---------------- Pins (ESP32-C3 Super Mini) --------------------------------
 // Display: 1.28" round GC9A01, 7 pins: VCC GND SCL SDA DC CS RST

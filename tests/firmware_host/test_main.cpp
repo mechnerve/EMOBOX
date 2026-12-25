@@ -150,6 +150,8 @@ int main(int argc, char** argv) {
   CHECK(g_advertising && g_advName == "EMOBOX", "Bluetooth advertising as \"EMOBOX\"");
   run(90000);
   CHECK(mode == MODE_PET, "stays awake (no battery logic any more)");
+  if (getenv("FACE_DUMP")) { for (int k = 0; k < 6; k++) { run(700); char nm[64]; snprintf(nm, sizeof nm, "/tmp/frames/boot_face_%d.txt", k);
+    FILE* o = fopen(nm, "w"); if (o) { fputs((g_directDraw ? g_ops : g_frames.back()).c_str(), o); fclose(o); } } }
   size_t f0 = g_frames.size(); run(6000);
   CHECK(distinctFrames(f0) >= 30, "eyes keep moving: 30+ different pictures in 6 s");
   printf("     (%d different frames out of %zu)\n", distinctFrames(f0), g_frames.size() - f0);
@@ -183,7 +185,11 @@ int main(int argc, char** argv) {
   run(4000);
   CHECK(!motion.busy(), "walk finishes by itself");
   run(2000);
-  CHECK(g_servoAttached == 0, "servos are released (no buzzing) after moving");
+  CHECK(g_servoAttached == 4, "legs keep holding the standing pose after moving (no sagging)");
+  run(60000);
+  CHECK(g_servoAttached == 4, "still holding a minute later");
+  CHECK(g_servo[0] == 90 + S.trim[0] && g_servo[1] == 90 + S.trim[1] && g_servo[2] == 90 + S.trim[2] && g_servo[3] == 90 + S.trim[3],
+        "after a move every leg is back at exactly straight (90 deg + trim)");
   phoneWrite("{\"c\":\"move\",\"v\":\"dance\"}"); run(300);
   CHECK(motion.busy(), "dance starts");
   phoneWrite("{\"c\":\"move\",\"v\":\"stop\"}"); run(100);
