@@ -65,6 +65,17 @@ jobs:
           assert len(b) <= slot - 64 * 1024, "too big: leave 64 KB headroom in the update slot"
           PY
 
+      - name: Compile for the EMOBOX main board (ESP32-S3 PCB)
+        run: |
+          arduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,PSRAM=opi,FlashSize=16M --warnings default \
+            --output-dir out/EMOBOX_S3 EMOBOX_Firmware
+          python3 - out/EMOBOX_S3/EMOBOX_Firmware.ino.bin <<'PY'
+          import sys
+          b = open(sys.argv[1], 'rb').read()
+          assert b[0] == 0xE9 and (b[12] | (b[13] << 8)) == 9, "not an ESP32-S3 image"
+          print(f"ESP32-S3 board build OK: {len(b)} bytes")
+          PY
+
       - name: Compile display test
         run: |
           arduino-cli compile --fqbn esp32:esp32:esp32c3:CDCOnBoot=cdc \

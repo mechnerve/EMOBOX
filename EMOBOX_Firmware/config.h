@@ -6,6 +6,40 @@
 
 #define FW_VERSION "2.6.2"
 
+#if CONFIG_IDF_TARGET_ESP32S3
+// ---------------- Pins (EMOBOX main board rev A, ESP32-S3-WROOM-1-N16R8) ----
+// One PCB with battery charger, 5 V servo supply, balance sensor, speaker amp,
+// microphone, RGB LED and touch pads. Full map: hardware/pcb/README.md
+#define EMOBOX_BOARD  1
+#define PIN_TFT_SCK   40
+#define PIN_TFT_MOSI  41
+#define PIN_TFT_CS    42
+#define PIN_TFT_DC    39
+#define PIN_TFT_RST   38
+#define PIN_TFT_BL    2     // backlight, driven high at start
+#define PIN_HIP_L     10
+#define PIN_HIP_R     11
+#define PIN_ANKLE_L   12
+#define PIN_ANKLE_R   13
+#define PIN_LED       14    // WS2812B RGB status LED
+#define LED_IS_RGB    1
+#define LED_ACTIVE_LOW 0
+// on the board, not used by this firmware yet:
+#define PIN_BAT_ADC   3     // battery voltage / 2
+#define PIN_IMU_INT   1     // LSM6DS3TR-C INT1
+#define PIN_SDA       8
+#define PIN_SCL       9
+#define PIN_I2S_BCLK  15
+#define PIN_I2S_LRCLK 16
+#define PIN_I2S_DOUT  17    // to MAX98357A speaker amp
+#define PIN_I2S_DIN   18    // from ICS-43434 microphone
+#define PIN_AMP_SD    48    // amp on (high) / off (low)
+#define PIN_CHRG      47    // low while charging
+#define PIN_TOUCH1    4
+#define PIN_TOUCH2    5
+#define PIN_TOUCH3    6
+#define PIN_TOUCH4    7
+#else
 // ---------------- Pins (ESP32-C3 Super Mini) --------------------------------
 // Display: 1.28" round GC9A01, 7 pins: VCC GND SCL SDA DC CS RST
 #define PIN_TFT_SCK   4     // display SCL
@@ -22,6 +56,7 @@
 
 #define PIN_LED       8     // built-in blue LED on the Super Mini board
 #define LED_ACTIVE_LOW 1    // built-in LED lights when the pin is LOW
+#endif
 #define TFT_SPI_HZ    27000000   // 27 MHz: safe with jumper wires
 
 // Screen turn, to match how the display is mounted in the head:

@@ -626,13 +626,23 @@ void updateLed() {
   uint32_t now = millis();
   bool on = ble.connected() ? true : ((now / 500) % 4 == 0);   // solid = connected, blink = waiting
   if (mode == MODE_SLEEP) on = (now / 1000) % 6 == 0;
+#ifdef LED_IS_RGB
+  static int8_t last = -1;                      // RGB LED: only send when it changes
+  if ((int8_t)on != last) { last = on; rgbLedWrite(PIN_LED, 0, on ? 24 : 0, on ? 40 : 0); }
+#else
   digitalWrite(PIN_LED, LED_ACTIVE_LOW ? !on : on);
+#endif
 }
 
 // ---------------- setup / loop ----------------------------------------------
 void setup() {
   Serial.begin(115200);
+#ifndef LED_IS_RGB
   pinMode(PIN_LED, OUTPUT);
+#endif
+#ifdef PIN_TFT_BL
+  pinMode(PIN_TFT_BL, OUTPUT); digitalWrite(PIN_TFT_BL, HIGH);   // display backlight on
+#endif
   randomSeed(esp_random());
 
   delay(800);                                   // time for Serial Monitor to attach
