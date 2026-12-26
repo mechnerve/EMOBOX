@@ -7,9 +7,10 @@ import '../theme.dart';
 import '../updates.dart';
 import 'alerts_page.dart';
 import 'clock_section.dart';
+import 'leg_check_page.dart';
 import 'robot_update_section.dart';
 
-const appVersion = '2.4.0';
+const appVersion = '2.5.0';
 
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
@@ -170,6 +171,15 @@ class _SettingsTabState extends State<SettingsTab> with WidgetsBindingObserver {
             GlowCard(
               glow: trimDirty ? Emo.amber : null,
               child: Column(children: [
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LegCheckPage())),
+                    icon: Icon(link.legsOk ? Icons.verified : Icons.health_and_safety_outlined),
+                    label: Text(link.legsOk ? 'Leg check passed - run again' : 'Run the leg check'),
+                  ),
+                ),
+                const SizedBox(height: 12),
                 const Text('If a leg is not straight when the robot stands, slide it until it is. '
                     'The leg moves gently while you slide.',
                     style: TextStyle(color: Emo.muted, fontSize: 13)),

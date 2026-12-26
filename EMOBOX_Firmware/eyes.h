@@ -164,6 +164,47 @@ class Eyes {
     c_->print("z");
   }
 
+  // ---- leg check -----------------------------------------------------------
+  // The robot drawn from the front, as you see it when it faces you: its LEFT
+  // leg is on YOUR right. The leg being tested glows and moves like the real one
+  // should. j: 0 left hip, 1 right hip, 2 left ankle, 3 right ankle,
+  // 4 both hips, 5 both ankles. a: that joint's angle now (degrees).
+  void drawLegTest(int j, float a) {
+    c_->fillScreen(0x0000);
+    uint16_t acc = color(rgb_), dim = color(0xFFFFFF, 22), muted = color(0xFFFFFF, 55), body = color(0xFFFFFF, 14);
+    centerText("LEG CHECK", 34, 2, muted);
+    c_->fillRoundRect(78, 56, 84, 46, 12, body);                       // body
+    c_->fillRoundRect(98, 66, 44, 26, 8, color(rgb_, 30));              // screen
+    for (int leg = 0; leg < 2; leg++) {                                 // leg 0 = robot's left = your right
+      int cx = leg == 0 ? 148 : 92;
+      bool hip = (j == leg) || j == 4, ank = (j == leg + 2) || j == 5;
+      uint16_t lc = (hip || ank) ? acc : dim;
+      c_->fillRoundRect(cx - 9, 102, 18, 48, 5, hip ? acc : dim);       // leg
+      // foot: tilts with the ankle; turns (gets narrower, seen from the front) with the hip
+      float tilt = ank ? a * PI / 180 : 0;
+      float half = hip ? 13 * fabsf(cosf(a * PI / 180 * 2.2f)) + 5 : 18;
+      float ca = cosf(tilt), sa = sinf(tilt);
+      auto P = [&](float x, float y, float& ox, float& oy) { ox = cx + x * ca - y * sa; oy = 156 + x * sa + y * ca; };
+      float x1, y1, x2, y2, x3, y3, x4, y4;
+      P(-half, -6, x1, y1); P(half, -6, x2, y2); P(half, 6, x3, y3); P(-half, 6, x4, y4);
+      quad(x1, y1, x2, y2, x3, y3, x4, y4, ank ? acc : lc);
+      if (hip) {                                                        // turning arrows under the foot
+        for (int s = -1; s <= 1; s += 2) {
+          int ax = cx + s * 22;
+          c_->fillRoundRect(min(cx, ax), 172, abs(ax - cx), 3, 1, acc);
+          c_->fillTriangle(ax + s * 6, 173, ax - s * 2, 167, ax - s * 2, 179, acc);
+        }
+      }
+      if (ank) {                                                        // tilting arrows above the foot
+        c_->fillTriangle(cx - 25, 128, cx - 31, 139, cx - 19, 139, acc);              // one side up
+        c_->fillTriangle(cx + 25, 139, cx + 19, 128, cx + 31, 128, acc);              // the other down
+      }
+    }
+    static const char* names[] = {"LEFT HIP", "RIGHT HIP", "LEFT ANKLE", "RIGHT ANKLE", "BOTH HIPS", "BOTH ANKLES"};
+    centerText(names[constrain(j, 0, 5)], 196, 2, acc);
+    centerText(j < 4 ? "robot's own side" : "together", 218, 1, muted);
+  }
+
   // ---- clock ---------------------------------------------------------------
   // style 0 digital, 1 classic analog, 2 minimal analog, 3 ring (digital + seconds ring),
   //       4 eyes (hours / minutes inside two robot eyes), 5 rings (hour + minute arcs),

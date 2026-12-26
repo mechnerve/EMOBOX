@@ -117,6 +117,7 @@ void setMode(Mode m);
 void sendState();
 void sendConfig();
 void sendClock();
+void sendLegs();
 void sendEvent(const char* name, const char* a = nullptr, const char* av = nullptr,
                const char* b = nullptr, const char* bv = nullptr);
 void scheduleAutoMove();
@@ -155,6 +156,12 @@ void applyLook() {
 
 void setMode(Mode m) {
   if (m == MODE_SLEEP && mode != MODE_SLEEP) { modeBeforeSleep = mode; motion.stop(); }
+  if (m == MODE_DANCE && !S.legsOk) {            // dancing waits for the leg check
+    ble.send("{\"t\":\"ev\",\"e\":\"legcheck\"}");
+    setMode(MODE_PET);
+    eyes.setMood(M_SURPRISED, 1200);
+    return;
+  }
   mode = m;
   if (m == MODE_DANCE) { eyes.setMood(M_EXCITED); motion.dance(S.walkSpeed); }
   if (m == MODE_PET)   { eyes.setMood(M_NEUTRAL); scheduleAutoMove(); }
@@ -209,6 +216,16 @@ void sendConfig() {
 }
 
 // clock options go in their own message (the config one is close to the size limit)
+// leg check state: which servos are reversed, whether the check passed, what is being tested
+void sendLegs() {
+  if (!ble.connected()) return;
+  char buf[96];
+  snprintf(buf, sizeof buf, "{\"t\":\"legs\",\"rev\":[%d,%d,%d,%d],\"ok\":%s,\"test\":%d}",
+           S.servoRev & 1, (S.servoRev >> 1) & 1, (S.servoRev >> 2) & 1, (S.servoRev >> 3) & 1,
+           S.legsOk ? "true" : "false", motion.testing());
+  ble.send(buf);
+}
+
 void sendClock() {
   if (!ble.connected()) return;
   JsonDocument d;
@@ -332,7 +349,7 @@ void handleCommand(const char* msg) {
     return;
   }
 
-  if (!strcmp(c, "get")) { sendConfig(); sendClock(); sendState(); }
+  if (!strcmp(c, "get")) { sendConfig(); sendClock(); sendState(); sendLegs(); }
 
   else if (!strcmp(c, "mood")) {
     eyes.setMood(moodFromName(d["v"] | "neutral"), d["ms"] | 0);
@@ -357,7 +374,15 @@ void handleCommand(const char* msg) {
     bool hold = d["hold"] | false;
     Gait g = !strcmp(v, "fwd") ? G_WALK_F : !strcmp(v, "back") ? G_WALK_B :
              !strcmp(v, "left") ? G_TURN_L : !strcmp(v, "right") ? G_TURN_R : G_NONE;
-    if (g != G_NONE && hold) {
+    bool big = g != G_NONE || !strcmp(v, "dance") || !strcmp(v, "sway") || !strcmp(v, "twist") || !strcmp(v, "rock");
+    if (big && !S.legsOk) {
+      // Walking and dancing wait for the leg check: with a servo turning the
+      // wrong way the robot walks in circles and the dance tips it over.
+      motion.stop();
+      eyes.setMood(M_SURPRISED, 1200);
+      ble.send("{\"t\":\"ev\",\"e\":\"legcheck\"}");
+    }
+    else if (g != G_NONE && hold) {
       // finger still on the button: keep going (a repeat does not restart the step)
       holdUntil = millis() + 4000;
       if (motion.gait() != g) motion.start(g, n, S.walkSpeed);
@@ -445,6 +470,32 @@ void handleCommand(const char* msg) {
     if (d["save"] | false) { saveCfg = true; motion.stop(); }
   }
 
+  // ---- leg check (app: Settings > Leg check) ----
+  else if (!strcmp(c, "legtest")) {                 // i 0..5 = joint test, 6 = two test steps forward
+    int i = d["i"] | -1;
+    if (mode != MODE_PET) setMode(MODE_PET);
+    if (i >= 0 && i <= 5) motion.testJoint(i, d["deg"] | 20);
+    else if (i == 6) motion.start(G_WALK_F, 2, 1);
+    else motion.home(true);
+    sendLegs();
+  }
+  else if (!strcmp(c, "servodir")) {                // a servo turns the other way round
+    int i = d["i"] | -1;
+    if (i >= 0 && i < 4) {
+      bool rev = d["rev"] | false;
+      S.servoRev = rev ? (S.servoRev | (1 << i)) : (S.servoRev & ~(1 << i));
+      motion.setDir(i, rev);
+      motion.home(true);
+      saveDue = millis() + 500;
+    }
+    sendLegs();
+  }
+  else if (!strcmp(c, "legok")) {                   // check passed (or reset)
+    S.legsOk = d["v"] | false;
+    saveDue = millis() + 500;
+    sendLegs();
+  }
+
   else if (!strcmp(c, "restart")) { if (saveDue) store.save(S); delay(300); ESP.restart(); }
   else if (!strcmp(c, "factory")) { saveDue = 0; store.factoryReset(); delay(300); ESP.restart(); }
 
@@ -479,7 +530,7 @@ void checkSleep() {
 // Only what changed is sent to the screen: the face sends just the band of rows
 // around the eyes, and still screens (clock, notification, game) are drawn once
 // and then only when their content changes.
-enum Screen : uint8_t { SCR_NONE, SCR_FACE, SCR_NOTIF, SCR_RPS, SCR_SLEEP, SCR_CLOCK, SCR_OTA };
+enum Screen : uint8_t { SCR_NONE, SCR_FACE, SCR_NOTIF, SCR_RPS, SCR_SLEEP, SCR_CLOCK, SCR_OTA, SCR_LEGS };
 Screen   lastScreen = SCR_NONE;
 uint32_t lastKey = 0;
 int      prevTop = 0, prevBottom = SCREEN_H - 1;
@@ -518,6 +569,7 @@ bool drawFrame() {
   if (ota.active() || restartAt || (otaScreenUntil && now < otaScreenUntil)) {
     scr = SCR_OTA; key = ota.percent() + 1000u * (uint32_t)ota.state() + (restartAt ? 7000u : 0u);
   }
+  else if (motion.testing() >= 0)          { scr = SCR_LEGS; key = now / 40; }      // leg check
   else if (notifUntil && now < notifUntil) { scr = SCR_NOTIF; key = notifSeq; }
   else if (rpsUntil && now < rpsUntil)     { scr = SCR_RPS;                     // animated, ~25 fps
     key = (now - rpsStart) / 40; }
@@ -536,6 +588,10 @@ bool drawFrame() {
   else if (scr == SCR_NOTIF) { eyes.drawNotification(nApp, nTitle, nMsg, nIcon); }
   else if (scr == SCR_RPS) { eyes.drawRps(rpsBot, rpsRes, now - rpsStart); }
   else if (scr == SCR_SLEEP) { eyes.drawSleep(); }
+  else if (scr == SCR_LEGS) {
+    int j = motion.testing();
+    eyes.drawLegTest(j, motion.angle(j < 4 ? j : (j == 4 ? 0 : 2)));
+  }
   else if (scr == SCR_CLOCK) {
     int hh = 0, mm = 0, ss = 0; char date[24] = "";
     if (timeSynced) {
@@ -620,6 +676,7 @@ void setup() {
 
 #if ENABLE_SERVOS
   Serial.println("[servo] starting (one at a time)");
+  for (int i = 0; i < 4; i++) motion.setDir(i, S.servoRev & (1 << i));
   motion.begin(S.trim);
 #else
   Serial.println("[servo] disabled in config.h");
@@ -656,7 +713,7 @@ void loop() {
   if (ble.takeJustConnected()) {
     Serial.printf("[BLE] phone connected (%u link%s)\n", ble.links(), ble.links() == 1 ? "" : "s");
     eyes.setMood(M_HAPPY, 1500);
-    sendConfig(); sendClock(); sendState();
+    sendConfig(); sendClock(); sendState(); sendLegs();
   }
   if (ble.takeJustDisconnected()) Serial.printf("[BLE] phone disconnected (%u left)\n", ble.links());
 

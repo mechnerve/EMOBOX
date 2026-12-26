@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../bot_link.dart';
 import '../theme.dart';
+import 'leg_check_page.dart';
 
 /// Walking pad (hold to walk, let go to stop), tricks and speed.
 class MoveTab extends StatelessWidget {
@@ -21,6 +22,25 @@ class MoveTab extends StatelessWidget {
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
           children: [
+            if (link.hasLegCheck && !link.legsOk) ...[
+              const SizedBox(height: 8),
+              GlowCard(
+                glow: Emo.amber,
+                child: Row(children: [
+                  const Icon(Icons.health_and_safety_outlined, color: Emo.amber),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Text('Walking and dancing are locked until the leg check passes, so the robot '
+                        'doesn\'t fall.', style: TextStyle(height: 1.35)),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LegCheckPage())),
+                    child: const Text('Check'),
+                  ),
+                ]),
+              ),
+            ],
             const SectionTitle('Walk'),
             GlowCard(
               glow: walking ? Emo.cyan : null,

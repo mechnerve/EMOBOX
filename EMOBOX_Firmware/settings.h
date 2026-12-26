@@ -26,6 +26,8 @@ struct Settings {
   uint32_t clkCol    = 0;          // clock colour RGB, 0 = same as the eyes
   bool     bootLogo  = true;       // MechNerve start-up animation
   bool     clkBg     = false;      // show the user's picture behind the clock
+  uint8_t  servoRev  = 0;          // bit i: servo i turns the other way (set by the leg check)
+  bool     legsOk    = false;      // leg check passed: walking and dancing allowed
 };
 
 class SettingsStore {
@@ -52,6 +54,8 @@ class SettingsStore {
     s.clkCol    = p.getUInt("ccol", s.clkCol);
     s.bootLogo  = p.getBool("boot", s.bootLogo);
     s.clkBg     = p.getBool("cbg", s.clkBg);
+    s.servoRev  = p.getUChar("srev", s.servoRev) & 0x0F;
+    s.legsOk    = p.getBool("legok", s.legsOk);
     if (p.getBytesLength("trim") == sizeof(s.trim)) p.getBytes("trim", s.trim, sizeof(s.trim));
     p.end();
   }
@@ -78,6 +82,8 @@ class SettingsStore {
     p.putUInt("ccol", s.clkCol);
     p.putBool("boot", s.bootLogo);
     p.putBool("cbg", s.clkBg);
+    p.putUChar("srev", s.servoRev);
+    p.putBool("legok", s.legsOk);
     p.end();
   }
 

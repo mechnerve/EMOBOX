@@ -181,6 +181,48 @@ int main(int argc, char** argv) {
   CHECK(lastOf("state")["mode"] == "clock" && (g_frames.back()+g_ops).find("txt:") != std::string::npos, "clock mode shows the time");
   phoneWrite("{\"c\":\"mode\",\"v\":\"pet\"}"); run(100);
 
+  // ---- leg check: walking/dancing locked until it passes ----
+  {
+    printf("== leg check\n");
+    auto ang = [](int i) { return (g_servoUs[i] - 500) * 180.0 / 1900.0 - 90 - S.trim[i]; };
+    JsonDocument lg = lastOf("legs");
+    CHECK(!lg.isNull() && lg["ok"] == false, "fresh robot reports the leg check as not done");
+    size_t m0 = g_sent.size();
+    phoneWrite("{\"c\":\"move\",\"v\":\"fwd\",\"n\":2}"); run(600);
+    bool told = false; for (size_t k = m0; k < g_sent.size(); k++) if (g_sent[k].find("legcheck") != std::string::npos) told = true;
+    CHECK(!motion.busy() && fabs(ang(0)) < 0.2 && fabs(ang(2)) < 0.2 && told, "walk refused before the leg check, app told why");
+    phoneWrite("{\"c\":\"move\",\"v\":\"dance\"}"); run(600);
+    CHECK(!motion.busy() && fabs(ang(1)) < 0.2, "dance refused before the leg check");
+    phoneWrite("{\"c\":\"mode\",\"v\":\"dance\"}"); run(300);
+    CHECK(lastOf("state")["mode"] == "pet" && !motion.busy(), "dance mode refused before the leg check");
+    // each joint alone
+    for (int j = 0; j < 4; j++) {
+      char cmd[64]; snprintf(cmd, sizeof cmd, "{\"c\":\"legtest\",\"i\":%d,\"deg\":20}", j);
+      phoneWrite(cmd);
+      double mx[4] = {0, 0, 0, 0};
+      for (int k = 0; k < 190; k++) { run(20); for (int i = 0; i < 4; i++) mx[i] = std::max(mx[i], fabs(ang(i))); }
+      bool alone = mx[j] > 15; for (int i = 0; i < 4; i++) if (i != j && mx[i] > 0.3) alone = false;
+      char msg[80]; snprintf(msg, sizeof msg, "leg check moves joint %d ALONE (%.0f deg), others still", j, mx[j]);
+      CHECK(alone, msg);
+    }
+    phoneWrite("{\"c\":\"legtest\",\"i\":0}"); run(500);
+    CHECK((g_frames.back() + g_ops).find("txt:LEG CHECK") != std::string::npos &&
+          (g_frames.back() + g_ops).find("txt:LEFT HIP") != std::string::npos, "screen shows LEG CHECK and the joint name");
+    run(4000);
+    CHECK(!motion.busy() && motion.testing() < 0, "joint test ends and the robot stands straight");
+    // reverse the right hip: both-hips test must now turn them opposite ways in servo terms
+    phoneWrite("{\"c\":\"servodir\",\"i\":1,\"rev\":true}"); run(200);
+    CHECK(S.servoRev == 2 && lastOf("legs")["rev"][1] == 1, "right hip set to reversed, reported to the app");
+    phoneWrite("{\"c\":\"legtest\",\"i\":4,\"deg\":20}"); run(1800);
+    CHECK(ang(0) > 15 && ang(1) < -15, "reversed servo is driven the other way");
+    run(2500);
+    phoneWrite("{\"c\":\"servodir\",\"i\":1,\"rev\":false}"); run(200);
+    CHECK(S.servoRev == 0, "reverse can be undone");
+    phoneWrite("{\"c\":\"legok\",\"v\":true}"); run(2000);
+    Settings chk; store.load(chk);
+    CHECK(S.legsOk && lastOf("legs")["ok"] == true && chk.legsOk, "leg check passed: saved on the robot and reported");
+  }
+
   int writes0 = g_servoWrites;
   phoneWrite("{\"c\":\"move\",\"v\":\"fwd\",\"n\":2}"); run(500);
   CHECK(motion.busy() && g_servoWrites > writes0 && g_servoAttached == 4, "walk forward drives all 4 servos");
@@ -551,6 +593,12 @@ int main(int argc, char** argv) {
     phoneWrite("{\"c\":\"rps\",\"v\":\"rock\"}");
     for (int k = 0; k < 135; k++) { run(40); char nm[64]; snprintf(nm, sizeof nm, "/tmp/rpsvid/f%03d.txt", k);
       FILE* o = fopen(nm, "w"); if (o) { fputs((g_directDraw ? g_ops : g_frames.back()).c_str(), o); fclose(o); } }
+  }
+
+  if (getenv("LEGS_DUMP")) {   // leg check screens
+    for (int j = 0; j < 6; j++) { char cmd[64]; snprintf(cmd, sizeof cmd, "{\"c\":\"legtest\",\"i\":%d,\"deg\":20}", j);
+      phoneWrite(cmd); run(1300); char nm[64]; snprintf(nm, sizeof nm, "/tmp/legs%d.txt", j);
+      FILE* o = fopen(nm, "w"); if (o) { fputs((g_directDraw ? g_ops : g_frames.back()).c_str(), o); fclose(o); } run(3000); }
   }
 
   if (getenv("DANCEFACE_DUMP")) {   // the dancing face, for a quick look

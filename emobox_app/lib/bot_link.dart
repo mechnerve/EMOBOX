@@ -47,6 +47,12 @@ class BotLink extends ChangeNotifier {
   Map<String, dynamic> cfg = {};
   Map<String, dynamic> clk = {}; // clock screen options (firmware 2.1+)
 
+  /// Leg check state (firmware 2.6+): rev = servo reversed flags, ok = passed
+  Map<String, dynamic> legs = {};
+  bool get hasLegCheck => legs.isNotEmpty;
+  bool get legsOk => legs['ok'] == true;
+  List<int> get legRev => ((legs['rev'] as List?) ?? const [0, 0, 0, 0]).map((e) => (e as num).toInt()).toList();
+
   /// true when the last commands were not confirmed by the robot
   bool linkProblem = false;
 
@@ -249,6 +255,7 @@ class BotLink extends ChangeNotifier {
     state = {};
     cfg = {};
     clk = {};
+    legs = {};
     notifyListeners();
   }
 
@@ -377,6 +384,9 @@ class BotLink extends ChangeNotifier {
           break;
         case 'clk':
           clk = m;
+          break;
+        case 'legs':
+          legs = m;
           break;
         case 'ota':
           _otaEvents.add(m);

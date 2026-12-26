@@ -17,7 +17,8 @@
 enum Gait : uint8_t { G_NONE, G_WALK_F, G_WALK_B, G_TURN_L, G_TURN_R, G_SWING, G_TIPTOE, G_SHAKE,
                      G_SWAY, G_TWIST, G_ROCK,     // balanced dance moves
                      G_PUMP,                      // small body bob in time with the game's beats
-                     G_DANCE };                   // the choreographed dance (beat engine below)
+                     G_DANCE,
+                     G_TEST };                    // leg check: one joint at a time (testJoint)                   // the choreographed dance (beat engine below)
 
 class Motion {
  public:
@@ -38,6 +39,28 @@ class Motion {
     idleSince_ = millis();
     lastUpdate_ = millis();
   }
+
+  // A servo mounted the other way round turns the leg backwards: then every
+  // walk curves to one side and the dance tips over. The leg check in the app
+  // finds it and sets this (saved on the robot).
+  void setDir(int i, bool reversed) { if (i >= 0 && i < 4) dir_[i] = SERVO_DIR[i] * (reversed ? -1 : 1); }
+
+  // Leg check moves, ~3.6 s each:
+  //  0..3  wiggle ONE joint (hipL, hipR, ankL, ankR) by +-deg, the rest stand still
+  //  4     both hips turn together and hold (feet should stay parallel)
+  //  5     both ankles tilt together and hold (body should lean, feet flat)
+  void testJoint(int j, float deg) {
+    if (!ready_ || j < 0 || j > 5) return;
+    queueLen_ = 0;
+    attachAll();
+    holdPower_ = true;
+    test_ = j; testDeg_ = constrain(deg, 5.0f, 25.0f);
+    rate_ = RATE_GAIT;
+    gait_ = G_TEST;
+    t0_ = millis();
+  }
+  int testing() const { return gait_ == G_TEST ? test_ : -1; }
+  float angle(int i) const { return (i >= 0 && i < 4) ? pos_[i] : 0; }   // degrees from straight
 
   void setTrims(const int8_t* t) { for (int i = 0; i < 4; i++) trimT_[i] = trim_[i] = constrain(t[i], -30, 30); }
 
@@ -107,7 +130,11 @@ class Motion {
     if (!ready_) return;
     if (dt > 0.1f) dt = 0.1f;
 
-    if (gait_ == G_DANCE) {
+    if (gait_ == G_TEST) {
+      float t = (now - t0_) / 1000.0f;
+      if (t >= TEST_S) home(true);
+      else testTargets(t, tgt_);
+    } else if (gait_ == G_DANCE) {
       float b = float(now - t0_) / float(beatMs_);
       if (b >= totalBeats()) home();
       else danceTargets(b, tgt_);
@@ -163,7 +190,7 @@ class Motion {
   //  WIGGLE  quick little turns (two per beat) while bobbing
   enum DMove : uint8_t { D_BOUNCE, D_SWAY, D_TWIST, D_GROOVE, D_WIGGLE };
   struct DStep { uint8_t move, beats; };
-  static constexpr float AMP_SWAY = 12, AMP_TWIST = 18, AMP_BOB = 9;   // degrees
+  static constexpr float AMP_SWAY = 10, AMP_TWIST = 13, AMP_BOB = 8;   // degrees
   static constexpr DStep CHOREO[] = {{D_BOUNCE, 4}, {D_SWAY, 8}, {D_TWIST, 8}, {D_GROOVE, 8},
                                      {D_WIGGLE, 6}, {D_SWAY, 4}, {D_BOUNCE, 4}};
   static constexpr int N_STEPS = sizeof(CHOREO) / sizeof(CHOREO[0]);
@@ -183,8 +210,8 @@ class Motion {
       case D_BOUNCE: r = AMP_BOB * bob(b); break;
       case D_SWAY:   a = AMP_SWAY * hit(b, 0.55f); break;
       case D_TWIST:  h = AMP_TWIST * hit(b, 0.5f); break;
-      case D_GROOVE: a = 9 * hit(b, 0.55f); h = 12 * hit(b - 0.5f, 0.5f); break;
-      case D_WIGGLE: h = 10 * hit(2 * b, 0.6f); r = 6 * bob(b); break;
+      case D_GROOVE: a = 8 * hit(b, 0.55f); h = 10 * hit(b - 0.5f, 0.5f); break;
+      case D_WIGGLE: h = 8 * hit(2 * b, 0.6f); r = 5 * bob(b); break;
     }
     o[0] = h; o[1] = h; o[2] = a + r; o[3] = a - r;
   }
@@ -245,7 +272,7 @@ class Motion {
   // Pulse width, not whole degrees: write(int) moves in 1-degree stair steps,
   // which shows as stutter in slow moves. 500..2400 us = 0..180 deg (~0.1 deg).
   void out(int i) {
-    float a = constrain(90.0f + trim_[i] + SERVO_DIR[i] * pos_[i], 10.0f, 170.0f);
+    float a = constrain(90.0f + trim_[i] + dir_[i] * pos_[i], 10.0f, 170.0f);
     s_[i].writeMicroseconds((int)lroundf(500.0f + a * (1900.0f / 180.0f)));
   }
 
@@ -270,6 +297,20 @@ class Motion {
   float    rate_ = RATE_SOFT;
   float    fade_ = 0.5f;                          // cycles to fade a move in / out
   bool     dancing_ = false;
+  int8_t   dir_[4] = {SERVO_DIR[0], SERVO_DIR[1], SERVO_DIR[2], SERVO_DIR[3]};
+  int      test_ = 0;
+  float    testDeg_ = 20;
+  static constexpr float TEST_S = 3.6f;
+  void testTargets(float t, float* o) {
+    for (int i = 0; i < 4; i++) o[i] = 0;
+    float env = ease(t / 0.4f) * ease((TEST_S - t) / 0.5f);
+    if (test_ < 4) o[test_] = testDeg_ * env * sinf(2 * PI * t / 1.2f);      // three slow wiggles
+    else {
+      float hold = ease(t / 0.7f) * ease((TEST_S - 0.4f - t) / 0.7f);        // move, hold, come back
+      if (test_ == 4) o[0] = o[1] = testDeg_ * hold;
+      else            o[2] = o[3] = min(testDeg_, 10.0f) * hold;
+    }
+  }
   uint16_t beatMs_ = 600;
   uint32_t T_ = 1200, t0_ = 0, idleSince_ = 0, lastUpdate_ = 0;
   int      steps_ = 0;

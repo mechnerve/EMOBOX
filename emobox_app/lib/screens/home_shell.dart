@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -7,6 +9,7 @@ import '../theme.dart';
 import '../updates.dart';
 import 'dashboard_tab.dart';
 import 'face_tab.dart';
+import 'leg_check_page.dart';
 import 'move_tab.dart';
 import 'play_tab.dart';
 import 'robot_update_section.dart';
@@ -21,6 +24,8 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int tab = 0;
   final link = BotLink.instance;
+  StreamSubscription<Map<String, dynamic>>? _events;
+  bool _askingLegs = false;
 
   @override
   void initState() {
@@ -28,6 +33,37 @@ class _HomeShellState extends State<HomeShell> {
     AppUpdates.instance.refresh();
     RobotUpdates.instance.check();
     WidgetsBinding.instance.addPostFrameCallback((_) => AppUpdates.instance.askNotificationsOnce());
+    _events = link.events.listen((e) {
+      if (e['e'] == 'legcheck') _askLegCheck();
+    });
+  }
+
+  @override
+  void dispose() {
+    _events?.cancel();
+    super.dispose();
+  }
+
+  // The robot refused to walk or dance: the leg check has not passed yet.
+  Future<void> _askLegCheck() async {
+    if (_askingLegs || !mounted) return;
+    _askingLegs = true;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Leg check first'),
+        content: const Text('Before walking or dancing, check that all four leg servos move the right way. '
+            'A servo turning backwards makes the robot walk in circles and fall when dancing. About a minute.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Later')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Check now')),
+        ],
+      ),
+    );
+    _askingLegs = false;
+    if (go == true && mounted) {
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LegCheckPage()));
+    }
   }
 
   @override
