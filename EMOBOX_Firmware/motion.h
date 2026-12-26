@@ -193,7 +193,7 @@ class Motion {
   //  WIGGLE  quick little turns (two per beat) while bobbing
   enum DMove : uint8_t { D_BOUNCE, D_SWAY, D_TWIST, D_GROOVE, D_WIGGLE, D_GROOVE_BACK };
   struct DStep { uint8_t move, beats; };
-  static constexpr float AMP_SWAY = 10, AMP_TWIST = 13, AMP_BOB = 8;   // degrees
+  static constexpr float AMP_SWAY = 13, AMP_TWIST = 13, AMP_BOB = 12;   // degrees
   static constexpr DStep CHOREO[] = {{D_BOUNCE, 4}, {D_SWAY, 8}, {D_TWIST, 8}, {D_GROOVE, 6},
                                      {D_GROOVE_BACK, 6}, {D_WIGGLE, 6}, {D_SWAY, 4}, {D_BOUNCE, 4}};
   static constexpr int N_STEPS = sizeof(CHOREO) / sizeof(CHOREO[0]);
@@ -227,7 +227,7 @@ class Motion {
     // every move starts from standing and, on its last beat, glides back to
     // standing: the next move then starts cleanly on the beat (no blips)
     float back = 1.0f - ease((lb - (CHOREO[i].beats - 1)) / 0.55f);
-    float env = ease(b / 1.0f) * back;          // first beat starts gently
+    float env = ease(b / 0.5f) * back;          // first half beat starts gently
     for (int j = 0; j < 4; j++) o[j] *= env;
   }
 

@@ -544,7 +544,7 @@ int main(int argc, char** argv) {
     CHECK(fabs(loop) < 0.05 * loopAbs, "dance ends where it started: every travelling step is walked back");
     CHECK(ms > 15000 && ms < 40000, "dance plays to the end and stops by itself");
     CHECK(maxStep <= 4.2, "dance is smooth: no servo moves more than 4 deg in 20 ms (200 deg/s cap, eased)");
-    CHECK(maxAnk <= 13.5 && maxSlide <= 12.5 && maxBob <= 9.5, "ankles stay small: feet stay flat on the floor");
+    CHECK(maxAnk <= 13.5 && maxSlide <= 13.5 && maxBob <= 12.5, "ankles stay small: feet stay flat on the floor");
     CHECK(maxHip <= 18.5 && hipDiff < 0.5, "hips always turn together (weight stays between the feet)");
     CHECK(100 * big / std::max(1, n) >= 60, "moves run at full size most of the time (2.4 faded them to half)");
     CHECK(holds >= 15, "moves hit a pose on the beat and hold it (not one mushy sine)");
