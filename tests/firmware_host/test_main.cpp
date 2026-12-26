@@ -514,12 +514,16 @@ int main(int argc, char** argv) {
     auto deg = [](int i) { return (g_servoUs[i] - 500) * 180.0 / 1900.0 - 90 - S.trim[i]; };   // exact angle
     double prev[4]; for (int i = 0; i < 4; i++) prev[i] = deg(i);
     double maxStep = 0, maxHip = 0, maxAnk = 0, maxSlide = 0, maxBob = 0, hipDiff = 0;
+    double loop = 0, loopAbs = 0;   // hip/ankle loop area: it is what makes the robot travel
     int ms = 0, big = 0, n = 0, holds = 0; bool still = false;
     FILE* dump = getenv("DANCE_DUMP") ? fopen("/tmp/dance.csv", "w") : nullptr;
     while (motion.busy() && ms < 60000) {
       run(20); ms += 20; n++;
       double d[4], step = 0;
+      double slidePrev = (prev[2] + prev[3]) / 2;
       for (int i = 0; i < 4; i++) { d[i] = deg(i); step = std::max(step, fabs(d[i] - prev[i])); prev[i] = d[i]; }
+      double dl = (d[0] + d[1]) / 2 * ((d[2] + d[3]) / 2 - slidePrev);   // turn x change of slide
+      loop += dl; loopAbs += fabs(dl);
       maxStep = std::max(maxStep, step);
       maxHip = std::max(maxHip, std::max(fabs(d[0]), fabs(d[1])));
       maxAnk = std::max(maxAnk, std::max(fabs(d[2]), fabs(d[3])));
@@ -536,6 +540,8 @@ int main(int argc, char** argv) {
     printf("     dance %.1f s: biggest step %.1f deg/20 ms, hips %.1f, ankles %.1f (slide %.1f, bob %.1f), "
            "full-size %d%% of the time, %d held poses\n", ms / 1000.0, maxStep, maxHip, maxAnk, maxSlide, maxBob,
            100 * big / std::max(1, n), holds);
+    printf("     travel: net loop %.0f of %.0f total (0 = ends where it started)\n", loop, loopAbs);
+    CHECK(fabs(loop) < 0.05 * loopAbs, "dance ends where it started: every travelling step is walked back");
     CHECK(ms > 15000 && ms < 40000, "dance plays to the end and stops by itself");
     CHECK(maxStep <= 4.2, "dance is smooth: no servo moves more than 4 deg in 20 ms (200 deg/s cap, eased)");
     CHECK(maxAnk <= 13.5 && maxSlide <= 12.5 && maxBob <= 9.5, "ankles stay small: feet stay flat on the floor");

@@ -186,13 +186,16 @@ class Motion {
   //  BOUNCE  ankles mirror: body bobs up on every beat
   //  SWAY    ankles together: body slides left / right and holds, one per beat
   //  TWIST   hips together: body turns left / right and holds
-  //  GROOVE  slide on the beat, turn on the off-beat
+  //  GROOVE  slide on the beat, turn on the off-beat: this is a walking rhythm,
+  //          so the robot travels a few cm away...
+  //  GROOVE_BACK  ...and the same with the turn half a beat EARLY walks it back.
+  //          Equal beats of both: the dance ends where it started.
   //  WIGGLE  quick little turns (two per beat) while bobbing
-  enum DMove : uint8_t { D_BOUNCE, D_SWAY, D_TWIST, D_GROOVE, D_WIGGLE };
+  enum DMove : uint8_t { D_BOUNCE, D_SWAY, D_TWIST, D_GROOVE, D_WIGGLE, D_GROOVE_BACK };
   struct DStep { uint8_t move, beats; };
   static constexpr float AMP_SWAY = 10, AMP_TWIST = 13, AMP_BOB = 8;   // degrees
-  static constexpr DStep CHOREO[] = {{D_BOUNCE, 4}, {D_SWAY, 8}, {D_TWIST, 8}, {D_GROOVE, 8},
-                                     {D_WIGGLE, 6}, {D_SWAY, 4}, {D_BOUNCE, 4}};
+  static constexpr DStep CHOREO[] = {{D_BOUNCE, 4}, {D_SWAY, 8}, {D_TWIST, 8}, {D_GROOVE, 6},
+                                     {D_GROOVE_BACK, 6}, {D_WIGGLE, 6}, {D_SWAY, 4}, {D_BOUNCE, 4}};
   static constexpr int N_STEPS = sizeof(CHOREO) / sizeof(CHOREO[0]);
   static float totalBeats() { int n = 0; for (int i = 0; i < N_STEPS; i++) n += CHOREO[i].beats; return n; }
   static float ease(float x) { x = constrain(x, 0.0f, 1.0f); return x * x * x * (x * (x * 6 - 15) + 10); }
@@ -211,6 +214,7 @@ class Motion {
       case D_SWAY:   a = AMP_SWAY * hit(b, 0.55f); break;
       case D_TWIST:  h = AMP_TWIST * hit(b, 0.5f); break;
       case D_GROOVE: a = 8 * hit(b, 0.55f); h = 10 * hit(b - 0.5f, 0.5f); break;
+      case D_GROOVE_BACK: a = 8 * hit(b, 0.55f); h = -10 * hit(b - 0.5f, 0.5f); break;   // turn leads: walks back
       case D_WIGGLE: h = 8 * hit(2 * b, 0.6f); r = 5 * bob(b); break;
     }
     o[0] = h; o[1] = h; o[2] = a + r; o[3] = a - r;
