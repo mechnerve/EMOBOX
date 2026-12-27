@@ -1,0 +1,19 @@
+design,event,Vcell,vout_min,vin_min,ipk_max,ibat_max,tripped,t_trip_ms,uvlo
+rev A,servo start,3.4,0.0,0.0,4.982,4.077,1,15.027,1
+rev A,servo start,3.7,0.0,0.0,6.287,5.406,1,15.031,1
+rev A,servo start,4.1,0.0,0.0,6.872,6.058,1,15.04,1
+rev A,held stall,3.4,0.0,0.0,4.952,4.077,1,15.027,1
+rev A,held stall,3.7,0.0,0.0,6.312,5.406,1,15.031,1
+rev A,held stall,4.1,0.0,0.0,6.872,6.099,1,15.04,1
+rev B,servo start,3.4,4.1726,2.949,5.156,4.758,0,-1000.0,0
+rev B,servo start,3.7,4.4894,3.2564,5.156,4.679,0,-1000.0,0
+rev B,servo start,4.1,4.784,3.6618,5.157,4.622,0,-1000.0,0
+rev B,held stall,3.4,3.9894,2.9403,5.156,4.849,0,-1000.0,0
+rev B,held stall,3.7,4.3366,3.2485,5.156,4.763,0,-1000.0,0
+rev B,held stall,4.1,4.7786,3.6586,5.157,4.656,0,-1000.0,0
+rev B worst corner,servo start,3.4,4.257,2.6466,5.955,5.416,0,-1000.0,0
+rev B worst corner,servo start,3.7,4.6036,2.963,5.956,5.298,0,-1000.0,0
+rev B worst corner,servo start,4.1,4.7704,3.3686,5.956,5.258,0,-1000.0,0
+rev B worst corner,held stall,3.4,4.0513,2.6337,5.955,5.509,0,-1000.0,0
+rev B worst corner,held stall,3.7,4.4506,2.9524,5.956,5.375,0,-1000.0,0
+rev B worst corner,held stall,4.1,4.7696,3.368,5.956,5.262,0,-1000.0,0

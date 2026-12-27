@@ -1,4 +1,4 @@
-# EMOBOX main board, rev A: the single source of truth.
+# EMOBOX main board, rev B: the single source of truth.
 # Every part (footprint, value, LCSC number), every connection and every position
 # is defined here; build.py turns it into a KiCad board, routes it and makes the
 # JLCPCB files. Coordinates in mm, origin = board top-left, y grows downwards.
@@ -51,7 +51,7 @@ C1206 = ('Capacitor_SMD', 'C_1206_3216Metric')
 LED0603 = ('LED_SMD', 'LED_0603_1608Metric')
 HDR = lambda n: ('Connector_PinHeader_2.54mm', f'PinHeader_1x{n:02d}_P2.54mm_Vertical')
 
-LCSC_R = {'100': 'C22775', '1k': 'C21190', '1.2k': 'C22765', '4.7k': 'C23162', '5.1k': 'C23186', '10k': 'C25804',
+LCSC_R = {'100': 'C22775', '1k': 'C21190', '1.2k': 'C22765', '4.7k': 'C23162', '5.1k': 'C23186', '10k': 'C25804', '200k': 'C25811',
           '56k': 'C23206', '100k': 'C25803', '150k': 'C22807', '180k': 'C22827', '300k': 'C23024'}
 LCSC_C = {'100nF': 'C14663', '10nF': 'C57112', '1uF': 'C1592', '2.2uF': 'C23630', '10uF': 'C15850', '22uF': 'C12891'}
 
@@ -89,28 +89,36 @@ part('U4', ('Package_SO', 'HSOP-8-1EP_3.9x4.9mm_P1.27mm_EP2.3x2.3mm_ThermalVias'
      {'1': 'GND', '2': 'PROG', '3': 'GND', '4': 'VBUS', '5': 'VBAT', '6': 'STDBY', '7': 'CHRG', '8': 'VBUS', '9': 'GND'},
      (20.6, 34.0, 90))
 R('R6', '1.2k', 'PROG', 'GND', (25.6, 31.6, 0))
-C('C4', '10uF', 'VBUS', 'GND', (17.0, 33.4, 90))
+C('C4', '10uF', 'VBUS', 'GND', (15.6, 36.6, 0))
 C('C5', '10uF', 'VBAT', 'GND', (21.2, 40.4, 0))
 part('D3', LED0603, 'RED charging', 'C2286', {'1': 'CHRG', '2': 'LEDR_A'}, (26.4, 42.2, 0))
 part('D4', LED0603, 'GREEN full', 'C12624', {'1': 'STDBY', '2': 'LEDG_A'}, (26.4, 44.6, 0))
 R('R7', '1k', 'VBUS', 'LEDR_A', (22.8, 42.2, 0))
 R('R8', '1k', 'VBUS', 'LEDG_A', (22.8, 44.6, 0))
-R('R9', '10k', 'CHRG', 'CHRG_SENSE', (26.0, 30.0, 0))
-part('D2', ('Diode_SMD', 'D_SMA'), 'SS34', 'C8678', {'1': 'VSYS', '2': 'VBUS'}, (21.4, 27.4, 0))
-part('Q1', ('Package_TO_SOT_SMD', 'SOT-23'), 'AO3401A (power path)', 'C15127', {'1': 'VBUS', '2': 'VSYS', '3': 'VBAT'}, (15.6, 28.6, 90))
+R('R9', '10k', 'CHRG', 'CHRG_SENSE', (26.9, 30.0, 0))
+part('D2', ('Diode_SMD', 'D_SMA'), 'SS34', 'C8678', {'1': 'VSYS', '2': 'VBUS'}, (21.4, 28.3, 0))
+# rev B: power-path FET is a 6 mOhm PowerPAK part (was AO3401A, 60-85 mOhm): at 5 A the old part
+# dropped ~0.3 V and dissipated ~1.5 W in a SOT-23 (simulation, hardware/pcb/sim)
+part('Q1', ('Package_SO', 'Vishay_PowerPAK_1212-8_Single'), 'SI7615ADN (power path)', 'C553966',
+     {'1': 'VSYS', '2': 'VSYS', '3': 'VSYS', '4': 'VBUS', '5': 'VBAT'}, (20.0, 24.6, 180))
+R('R25', '10k', 'VBUS', 'GND', (24.0, 23.6, 90))   # rev B: pulls Q1's gate low as soon as USB is unplugged
 # ---------------------------------------------------------------- battery protection
 part('J2', ('Connector_JST', 'JST_PH_S2B-PH-SM4-TB_1x02-1MP_P2.00mm_Horizontal'), 'BATTERY 18650', 'C295747',
      {'1': 'VBAT', '2': 'BATN'}, (3.9, 28.0, 270))
 part('U5', ('Package_TO_SOT_SMD', 'SOT-23-6'), 'DW01A', 'C351410',
      {'1': 'DW_OD', '2': 'DW_CS', '3': 'DW_OC', '5': 'DW_VCC', '6': 'BATN'}, (9.4, 22.0, 0))
-part('Q3', ('Package_SO', 'TSSOP-8_4.4x3mm_P0.65mm'), '8205A', 'C5148694',
+# rev B: two AO8814 (pin-compatible with 8205A) in parallel: ~13 mOhm instead of ~50 mOhm, so the
+# DW01A over-current trip moves from ~3 A to >= 5.6 A worst case (simulation, hardware/pcb/sim)
+for _q, _x in (('Q3', 12.0), ('Q4', 15.6)):
+  part(_q, ('Package_SO', 'TSSOP-8_4.4x3mm_P0.65mm'), 'AO8814', 'C357843',
      {'1': 'DW_DQ', '8': 'DW_DQ', '2': 'BATN', '3': 'BATN', '4': 'DW_OD', '5': 'DW_OC', '6': 'GND', '7': 'GND'},
-     (9.4, 27.6, 90))
+     (_x, 30.6, 90))
 R('R10', '100', 'VBAT', 'DW_VCC', (6.0, 23.6, 90))
 C('C6', '100nF', 'DW_VCC', 'BATN', (8.6, 21.6, 0))
 R('R11', '1k', 'DW_CS', 'GND', (16.2, 24.6, 0))
 # ---------------------------------------------------------------- power switch (load switch)
-part('Q2', ('Package_TO_SOT_SMD', 'SOT-23'), 'AO3401A (power switch)', 'C15127', {'1': 'PWR_G', '2': 'VSYS', '3': 'VSW'}, (36.4, 31.0, 0))
+part('Q2', ('Package_SO', 'Vishay_PowerPAK_1212-8_Single'), 'SI7615ADN (power switch)', 'C553966',
+     {'1': 'VSYS', '2': 'VSYS', '3': 'VSYS', '4': 'PWR_G', '5': 'VSW'}, (36.4, 31.0, 0))
 R('R12', '100k', 'VSYS', 'PWR_G', (36.4, 34.0, 0))
 part('SW3', ('Button_Switch_SMD', 'SW_SPDT_PCM12'), 'POWER', 'C221841', {'1': 'GND', '2': 'PWR_G'}, (33.0, 47.4, 180))
 part('J11', HDR(2), 'EXT SWITCH', None, {'1': 'PWR_G', '2': 'GND'}, (24.0, 49.2, 90))
@@ -124,7 +132,7 @@ C('C8', '100nF', 'VSW', 'GND', (50.0, 32.6, 90))
 C('C9', '100nF', 'BOOT5', 'SW5', (47.4, 31.4, 0))
 C('C10', '2.2uF', 'VCC5', 'GND', (42.6, 35.6, 90))
 R('R13', '300k', 'FSW5', 'SW5', (43.2, 32.0, 90))
-R('R14', '150k', 'ILIM5', 'GND', (49.6, 36.4, 0))
+R('R14', '200k', 'ILIM5', 'GND', (49.6, 36.4, 0))   # rev B: 5.15 A limit, kept below the battery protection trip
 R('R15', '180k', '+5V', 'FB5', (40.4, 38.8, 90))
 R('R16', '56k', 'FB5', 'GND', (42.2, 38.8, 90))
 R('R17', '10k', 'COMP5', 'COMP5_RC', (40.4, 32.6, 90))
@@ -208,7 +216,8 @@ HOLES = [(BOARD_W - 2.6, 2.6), (19.4, BOARD_H - 3.0), (BOARD_W - 2.6, BOARD_H - 
 CLASSES = {
     # width chosen so the trace can still reach 0.5 mm-pitch pins; the big currents
     # are carried by the copper pours in POWER_POURS on top of these traces
-    'Power': (0.4, 0.6, 0.3, ['VBAT', 'BATN', 'DW_DQ', 'VSYS', 'VSW', 'VBUS', '+5V', 'SW5', 'GND', 'SW3A', 'SW3B']),
+    'Batt':  (1.0, 0.8, 0.4, ['VBAT']),    # rev B: battery feed carries up to ~5.5 A peaks
+    'Power': (0.4, 0.6, 0.3, ['BATN', 'DW_DQ', 'VSYS', 'VSW', 'VBUS', '+5V', 'SW5', 'GND', 'SW3A', 'SW3B']),
     'Mid':   (0.3, 0.6, 0.3, ['+3V3', 'SPK_P', 'SPK_N']),
 }
 
@@ -233,14 +242,18 @@ PREROUTE = [
 ]
 
 POWER_POURS = [
-    ('VSYS', 'F.Cu', [(13.6, 26.0), (19.0, 26.0), (25.4, 25.6), (25.4, 29.2), (31.6, 29.2), (31.6, 32.4), (19.0, 32.4), (13.6, 31.8)]),
-    ('VSW', 'F.Cu', [(33.2, 28.6), (41.2, 20.8), (51.0, 20.8), (51.0, 29.4), (53.4, 29.6), (53.4, 31.0), (38.6, 31.0), (34.2, 35.4), (29.2, 35.4), (29.2, 34.2), (33.2, 33.0)]),
+    ('VSYS', 'F.Cu', [(20.9, 22.9), (22.5, 22.9), (22.5, 26.45), (25.4, 26.45), (25.4, 29.2), (35.9, 29.2), (35.9, 32.0),
+                      (34.3, 32.0), (33.6, 32.4), (19.0, 32.4), (18.0, 30.2), (18.0, 26.5), (20.9, 26.5)]),
+    ('VSW', 'F.Cu', [(36.4, 28.9), (41.2, 20.8), (51.0, 20.8), (51.0, 29.4), (53.4, 29.6), (53.4, 31.0), (38.6, 31.0),
+                     (38.6, 33.2), (34.2, 35.4), (29.2, 35.4), (29.2, 34.2), (33.6, 32.9), (36.4, 32.9)]),
     ('+5V', 'B.Cu', [(43.0, 37.0), (58.2, 37.0), (58.2, 26.0), (66.2, 26.0), (66.2, 40.6), (58.0, 49.4), (42.4, 49.4)]),
+    # rev B: battery negative from the connector to both protection FETs
+    ('BATN', 'F.Cu', [(7.4, 30.2), (9.0, 30.2), (9.8, 32.7), (17.4, 32.7), (17.4, 35.2), (7.4, 35.2)]),
 ]
 
 # silkscreen labels (text, x, y, rotation, height mm), added after routing
 LABELS = [
-    ('EMOBOX  rev A', 37.0, 50.6, 0, 1.2),
+    ('EMOBOX  rev B', 37.0, 50.6, 0, 1.2),
     ('mechnerve', 56.0, 50.6, 0, 0.9),
     ('BATTERY', 2.2, 36.2, 90, 0.8), ('+', 1.4, 27.0, 0, 0.9),
     ('SPEAKER', 64.6, 12.2, 0, 0.8),
