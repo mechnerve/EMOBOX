@@ -29,7 +29,7 @@
 #define PIN_IMU_INT   1     // LSM6DS3TR-C INT1
 #define PIN_SDA       8
 #define PIN_SCL       9
-#define PIN_I2S_BCLK  15
+#define PIN_I2S_BCLK  44    // rev C board: IO44 (RXD0 pin), moved from IO15 for a clean 2-layer route
 #define PIN_I2S_LRCLK 16
 #define PIN_I2S_DOUT  17    // to MAX98357A speaker amp
 #define PIN_I2S_DIN   18    // from ICS-43434 microphone

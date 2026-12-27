@@ -1,0 +1,49 @@
+Part,Refs,Footprint,LCSC,JLC class,Per board,For 5 boards,Have in stock at least,Last-seen LCSC stock,Drop-in alternate
+10uF,"C1,C4,C5,C16,C23",C_0805_2012Metric,C15850,Basic,5,25,30,large (basic part),
+100nF,"C2,C6,C8,C9,C19,C20,C21,C22,C24,C25",C_0603_1608Metric,C14663,Basic,10,50,55,large (basic part),
+1uF,C3,C_0603_1608Metric,C1592,Basic,1,5,10,large (basic part),
+22uF,"C7,C12,C13,C14,C17,C18",C_1206_3216Metric,C12891,Extended,6,30,32,check,
+2.2uF,C10,C_0603_1608Metric,C23630,Basic,1,5,10,large (basic part),
+10nF,C11,C_0603_1608Metric,C57112,Basic,1,5,10,large (basic part),
+470uF 10V,C15,CP_Elec_8x10.5,C310836,Extended,1,5,7,"3,905",
+WS2812B-2020,D1,LED_WS2812B-2020_PLCC4_2.0x2.0mm,C965555,Extended,1,5,7,conflicting (35k / out): CHECK,
+SS34,D2,D_SMA,C8678,Basic,1,5,10,2.5M,
+RED charging,D3,LED_0603_1608Metric,C2286,Basic,1,5,10,large (basic part),
+GREEN full,D4,LED_0603_1608Metric,C12624,Basic,1,5,10,large (basic part),
+USB-C,J1,USB_C_Receptacle_HRO_TYPE-C-31-M-12,C165948,Extended,1,5,7,"169,195",
+BATTERY 18650,J2,JST_PH_S2B-PH-SM4-TB_1x02-1MP_P2.00mm_Horizontal,C295747,Extended,1,5,7,conflicting (0 / 95k): CHECK,none needed if in stock; else hand-solder JST PH 2P SMD later
+SPEAKER,J5,JST_PH_S2B-PH-SM4-TB_1x02-1MP_P2.00mm_Horizontal,C295747,Extended,1,5,7,conflicting (0 / 95k): CHECK,none needed if in stock; else hand-solder JST PH 2P SMD later
+QWIIC I2C,J10,JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal,C160404,Extended,1,5,7,"60,920",
+1uH 9.8A,L1,L_Taiyo-Yuden_NR-80xx,C341071,Extended,1,5,7,LOW (10 seen): use alternate,"Taiyo Yuden NRS8030T1R0NJGJ C223019 (1 uH 8x8, same NR-80 footprint)"
+1.5uH 5.2A,L2,L_Taiyo-Yuden_NR-40xx,C98360,Extended,1,5,7,LCSC page missing: use alternate,cjiang FNR4020S1R5MT C167824 (1.5 uH 3 A 4x4)
+SI7615ADN (power path),Q1,Vishay_PowerPAK_1212-8_Single,C553966,Extended,1,5,7,"23,336",
+SI7615ADN (power switch),Q2,Vishay_PowerPAK_1212-8_Single,C553966,Extended,1,5,7,"23,336",
+AO8814,"Q3,Q4",TSSOP-8_4.4x3mm_P0.65mm,C357843,Extended,2,10,12,730,
+10k,"R1,R2,R9,R17,R25",R_0603_1608Metric,C25804,Basic,5,25,30,large (basic part),
+5.1k,"R3,R4",R_0603_1608Metric,C23186,Basic,2,10,15,large (basic part),
+100k,"R5,R12,R18,R19,R22,R23",R_0603_1608Metric,C25803,Basic,6,30,35,large (basic part),
+1.2k,R6,R_0603_1608Metric,C22765,Basic,1,5,10,large (basic part),
+1k,"R7,R8,R11",R_0603_1608Metric,C21190,Basic,3,15,20,large (basic part),
+100,"R10,R24",R_0603_1608Metric,C22775,Basic,2,10,15,large (basic part),
+300k,R13,R_0603_1608Metric,C23024,Basic,1,5,10,large (basic part),
+200k,R14,R_0603_1608Metric,C25811,Basic,1,5,10,large (basic part),
+180k,R15,R_0603_1608Metric,C22827,Basic,1,5,10,large (basic part),
+56k,R16,R_0603_1608Metric,C23206,Basic,1,5,10,large (basic part),
+4.7k,"R20,R21",R_0603_1608Metric,C23162,Basic,2,10,15,large (basic part),
+RESET,SW1,SW_Push_1P1T_XKB_TS-1187A,C318884,Extended,1,5,7,250k+,
+BOOT,SW2,SW_Push_1P1T_XKB_TS-1187A,C318884,Extended,1,5,7,250k+,
+POWER,SW3,SW_SPDT_PCM12,C221841,Extended,1,5,7,306,
+ESP32-S3-WROOM-1-N16R8,U1,ESP32-S3-WROOM-1,C2913202,Extended,1,5,7,Varies 0–28k between snapshots: CHECK,"ESP32-S3-WROOM-1-N8R8 C2913201 (same footprint, 8 MB flash)"
+TPS61089,U2,Texas_VQFN-RNR0011A-11,C165129,Extended,1,5,7,"14,375",
+TPS63001,U3,Texas_DRC0010J_ThermalVias,C28060,Extended,1,5,7,"8,356",
+TP4056,U4,HSOP-8-1EP_3.9x4.9mm_P1.27mm_EP2.3x2.3mm_ThermalVias,C16581,Extended,1,5,7,"83,750",
+DW01A,U5,SOT-23-6,C351410,Extended,1,5,7,"37,020",
+USBLC6-2SC6,U7,SOT-23-6,C7519,Extended,1,5,7,"43,660",
+MAX98357A,U8,TQFN-16-1EP_3x3mm_P0.5mm_EP1.23x1.23mm,C910544,Extended,1,5,7,"24,581",
+LSM6DS3TR-C,U9,LGA-14_3x2.5mm_P0.5mm_LayoutBorder3x4y,C967633,Extended,1,5,7,"23,212",
+ICS-43434,U10,InvenSense_ICS-43434-6_3.5x2.65mm,C5656610,Extended,1,5,7,"3,823",
+
+HAND-SOLDER / OFF-BOARD (buy yourself),Where,,,,Per board,For 5 boards
+"2.54 mm male pin header, 1x40 breakaway",J3 J4 J6-J9 J11 J12 (30 pins per board),,,,1,5 strips (150 pins) +1 spare = 6
+"JST PH 2.0 2-pin cable, female plug","battery J2, speaker J5",,,,2,10 +2 spare = 12
+Qwiic / STEMMA QT 4-pin cable (optional),J10,,,,0,only if you use extra sensors

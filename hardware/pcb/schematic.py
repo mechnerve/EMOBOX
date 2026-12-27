@@ -87,12 +87,12 @@ def draw_part(ax, ref, x, y):
                 ax.text(xe + side * 0.48, yy, 'x', ha='left' if side > 0 else 'right', va='center', fontsize=6, color='#999')
     return h + 0.8
 
-out = os.path.join(HERE, 'out', 'EMOBOX_mainboard_revB_schematic.pdf')
+out = os.path.join(HERE, 'out', 'EMOBOX_mainboard_revC_schematic.pdf')
 with PdfPages(out) as pdf:
     # cover page: the GPIO map
     fig = plt.figure(figsize=(11.69, 8.27)); ax = fig.add_axes([0, 0, 1, 1]); ax.axis('off')
-    ax.text(0.05, 0.93, 'EMOBOX main board  rev B', fontsize=22, weight='bold')
-    ax.text(0.05, 0.885, 'ESP32-S3-WROOM-1-N16R8 · 70 x 52 mm · 4 layers · drawn from the same file as the PCB', fontsize=10, color='#555')
+    ax.text(0.05, 0.93, 'EMOBOX main board  rev C', fontsize=22, weight='bold')
+    ax.text(0.05, 0.885, 'ESP32-S3-WROOM-1-N16R8 · 70 x 52 mm · 2 layers · drawn from the same file as the PCB', fontsize=10, color='#555')
     ax.text(0.05, 0.82, 'What each pin of the ESP32-S3 does', fontsize=13, weight='bold')
     for i, (pin, what) in enumerate(B.GPIO_TABLE):
         ax.text(0.07, 0.78 - i * 0.035, pin, fontsize=10, family='monospace', weight='bold')

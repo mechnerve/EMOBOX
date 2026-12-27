@@ -52,7 +52,7 @@ def render(side):
     bb = Image.fromarray((brd * 255).astype(np.uint8)).getbbox()
     pad = 40
     out = out.crop((max(0, bb[0] - pad), max(0, bb[1] - pad), min(Wd, bb[2] + pad), min(H, bb[3] + pad)))
-    path = os.path.join(OUT, f'EMOBOX_mainboard_revB_{side}.png')
+    path = os.path.join(OUT, f'EMOBOX_mainboard_revC_{side}.png')
     out.save(path)
     return path
 

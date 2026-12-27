@@ -20,11 +20,11 @@ def run(*a):
 # ---- gerbers + drill
 g = os.path.join(FAB, 'gerbers'); os.makedirs(g, exist_ok=True)
 for f in os.listdir(g): os.remove(os.path.join(g, f))
-layers = 'F.Cu,In1.Cu,In2.Cu,B.Cu,F.Paste,B.Paste,F.Silkscreen,B.Silkscreen,F.Mask,B.Mask,Edge.Cuts'
+layers = 'F.Cu,B.Cu,F.Paste,B.Paste,F.Silkscreen,B.Silkscreen,F.Mask,B.Mask,Edge.Cuts'
 run('kicad-cli', 'pcb', 'export', 'gerbers', '-l', layers, '--subtract-soldermask', '--use-drill-file-origin', '-o', g + '/', PCB)
 run('kicad-cli', 'pcb', 'export', 'drill', '--format', 'excellon', '--excellon-separate-th', '--generate-map',
     '--map-format', 'gerberx2', '-o', g + '/', PCB)
-zp = os.path.join(FAB, 'EMOBOX_mainboard_revB_gerbers.zip')
+zp = os.path.join(FAB, 'EMOBOX_mainboard_revC_gerbers.zip')
 with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:
     for f in sorted(os.listdir(g)): z.write(os.path.join(g, f), f)
 print('gerbers:', len(os.listdir(g)), 'files ->', os.path.basename(zp))
@@ -46,11 +46,11 @@ for fp in sorted(board.GetFootprints(), key=lambda f: (f.GetReference()[0], int(
     cpl.append([ref, f'{pcbnew.ToMM(pos.x):.3f}mm', f'{-pcbnew.ToMM(pos.y):.3f}mm',
                 'Top' if fp.GetLayer() == pcbnew.F_Cu else 'Bottom', f'{fp.GetOrientationDegrees() % 360:.0f}'])
 
-with open(os.path.join(FAB, 'EMOBOX_mainboard_revB_BOM.csv'), 'w', newline='') as f:
+with open(os.path.join(FAB, 'EMOBOX_mainboard_revC_BOM.csv'), 'w', newline='') as f:
     w = csv.writer(f); w.writerow(['Comment', 'Designator', 'Footprint', 'LCSC Part #'])
     for (val, name, lcsc), refs in groups.items(): w.writerow([val, ','.join(refs), name, lcsc])
-with open(os.path.join(FAB, 'EMOBOX_mainboard_revB_CPL.csv'), 'w', newline='') as f:
+with open(os.path.join(FAB, 'EMOBOX_mainboard_revC_CPL.csv'), 'w', newline='') as f:
     w = csv.writer(f); w.writerow(['Designator', 'Mid X', 'Mid Y', 'Layer', 'Rotation']); w.writerows(cpl)
-with open(os.path.join(FAB, 'EMOBOX_mainboard_revB_hand_solder.csv'), 'w', newline='') as f:
+with open(os.path.join(FAB, 'EMOBOX_mainboard_revC_hand_solder.csv'), 'w', newline='') as f:
     w = csv.writer(f); w.writerow(['Ref', 'What', 'Footprint']); w.writerows(hand)
 print(f'BOM: {len(groups)} lines, {len(cpl)} placed parts; hand-solder: {len(hand)} headers')

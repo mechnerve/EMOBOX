@@ -1,0 +1,9 @@
+Ref,What,Footprint
+J3,DISPLAY GC9A01,PinHeader_1x08_P2.54mm_Vertical
+J4,TOUCH 1-4,PinHeader_1x05_P2.54mm_Vertical
+J6,HIP L,PinHeader_1x03_P2.54mm_Vertical
+J7,HIP R,PinHeader_1x03_P2.54mm_Vertical
+J8,ANKLE L,PinHeader_1x03_P2.54mm_Vertical
+J9,ANKLE R,PinHeader_1x03_P2.54mm_Vertical
+J11,EXT SWITCH,PinHeader_1x02_P2.54mm_Vertical
+J12,SPARE 3V3 GND IO21,PinHeader_1x03_P2.54mm_Vertical

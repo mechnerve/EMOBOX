@@ -56,12 +56,13 @@ def track_on(pts, w, net, layer):
         t.SetWidth(MM(w)); t.SetLayer(layer); t.SetNet(net); b.Add(t)
 vbat = b.FindNet('VBAT')
 # battery-voltage divider top (R18) to the power-path FET's drain pad: the router left it open
-track_on([(14.175, 22.0), (14.175, 22.85)], 0.3, vbat, pcbnew.F_Cu)
-if not any(t.Type() == pcbnew.PCB_VIA_T and near(pcbnew.ToMM(t.GetPosition().x), 14.175) and near(pcbnew.ToMM(t.GetPosition().y), 22.85)
+REVB = os.environ.get('EMOBOX_REVB_LINKS')     # rev B only: rev C's routing connects R18 by itself
+if REVB: track_on([(14.175, 22.0), (14.175, 22.85)], 0.3, vbat, pcbnew.F_Cu)
+if REVB and not any(t.Type() == pcbnew.PCB_VIA_T and near(pcbnew.ToMM(t.GetPosition().x), 14.175) and near(pcbnew.ToMM(t.GetPosition().y), 22.85)
            for t in b.GetTracks()):
     v = pcbnew.PCB_VIA(b); v.SetPosition(VECTOR2I(MM(14.175), MM(22.85))); v.SetWidth(MM(0.6)); v.SetDrill(MM(0.3))
     v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu); v.SetNet(vbat); b.Add(v)
-track_on([(14.175, 22.85), (17.4, 22.85), (18.88, 26.36)], 0.3, vbat, pcbnew.B_Cu)
+if REVB: track_on([(14.175, 22.85), (17.4, 22.85), (18.88, 26.36)], 0.3, vbat, pcbnew.B_Cu)
 # the router took the 1 mm battery feed through In2 (0.5 oz inner copper); double it on B.Cu
 vb = [(t.GetStart(), t.GetEnd()) for t in b.GetTracks() if t.Type() == pcbnew.PCB_TRACE_T
       and t.GetNetname() == 'VBAT' and t.GetLayer() == pcbnew.In2_Cu]
@@ -74,24 +75,34 @@ for s, e in vb:
     a = (pcbnew.ToMM(s.x), pcbnew.ToMM(s.y)); c = (pcbnew.ToMM(e.x), pcbnew.ToMM(e.y))
     if seg_dist((21.2, 34.8), a, c) < 2.8: continue          # keeps clear of the charger's thermal pad on B.Cu
     track_on([(pcbnew.ToMM(s.x), pcbnew.ToMM(s.y)), (pcbnew.ToMM(e.x), pcbnew.ToMM(e.y))], 1.0, vbat, pcbnew.B_Cu)
-print('battery feed: R18 linked,', len(vb), 'inner segments doubled on B.Cu')
+print('battery feed: R18 link', 'added' if REVB else 'not needed (rev C)', ',' , len(vb), 'inner segments doubled on B.Cu')
 for fp in b.GetFootprints():        # exposed pads with thermal vias: solid connection to the planes
-    if fp.GetReference() in ('U3', 'U4'):
+    if fp.GetReference() in ('U3', 'U4', 'J6', 'J7', 'J8', 'J9'):   # + servo grounds (up to 1 A each)
         for p in fp.Pads():
             if p.GetNetname() == 'GND' and p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH:
                 p.SetZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
+
+# ---- 1c (rev C, 2 layers): JLCPCB's 2-layer minimum is a 0.3 mm hole with a 0.5 mm via pad
+for t in b.GetTracks():
+    if t.Type() == pcbnew.PCB_VIA_T and t.GetDrill() < MM(0.3):
+        t.SetDrill(MM(0.3)); t.SetWidth(max(t.GetWidth(), MM(0.5)))
+for fp in b.GetFootprints():                       # thermal vias inside exposed pads
+    for p in fp.Pads():
+        if 0 < p.GetDrillSize().x < MM(0.3):
+            p.SetDrillSize(VECTOR2I(MM(0.3), MM(0.3)))
+            if p.GetSize().x < MM(0.5): p.SetSize(VECTOR2I(MM(0.5), MM(0.5)))
 
 # ---- 2: silkscreen
 for fp in b.GetFootprints():
     ref = fp.GetReference()
     if ref[0] in 'JH' or ref.startswith('SW'):
         fp.Reference().SetVisible(False)          # these have printed labels
-MOVE = {'EMOBOX  rev B': (63.2, 40.0, 0, 1.0), 'mechnerve': (63.2, 42.4, 0, 0.9), 'G + S': (42.0, 45.0, 0, 0.7), 'G': (42.0, 45.0, 0, 0.7),
+MOVE = {'EMOBOX  rev C': (63.2, 40.0, 0, 1.0), 'mechnerve': (63.2, 42.4, 0, 0.9), 'G + S': (42.0, 45.0, 0, 0.7), 'G': (42.0, 45.0, 0, 0.7),
         'BATTERY': (2.6, 24.4, 0, 0.6), 'SPEAKER': (63.6, 24.6, 0, 0.8), 'MIC': (26.0, 7.0, 0, 0.6),
         'POWER': (33.0, 44.4, 0, 0.8)}
 for d in b.GetDrawings():
-    if d.Type() == pcbnew.PCB_TEXT_T and d.GetText() == 'EMOBOX  rev A':
-        d.SetText('EMOBOX  rev B')
+    if d.Type() == pcbnew.PCB_TEXT_T and d.GetText() in ('EMOBOX  rev A', 'EMOBOX  rev B'):
+        d.SetText('EMOBOX  rev C')
 for d in b.GetDrawings():
     if d.Type() == pcbnew.PCB_TEXT_T and d.GetText() in MOVE:
         x, y, r, h = MOVE[d.GetText()]

@@ -1,6 +1,6 @@
-# EMOBOX main board, rev B
+# EMOBOX main board, rev C (2 layers)
 
-One 70 × 52 mm, 4-layer board that replaces the ESP32-C3 Super Mini, the charger
+One 70 × 52 mm, 2-layer board that replaces the ESP32-C3 Super Mini, the charger
 module, the MT3608 boost module and the loose wiring. Everything is defined in
 `emobox_board.py` (parts, LCSC numbers, connections, positions); `build.py` makes the
 KiCad board, Freerouting routes it, and `export.py` makes the JLCPCB files.
@@ -33,7 +33,7 @@ KiCad board, Freerouting routes it, and `export.py` makes the JLCPCB files.
 | SPEAKER (J5) | +, − | speaker (JST-PH 2.0) |
 | TOUCH (J4) | T1–T4, GND | copper tape or foil pads inside the head/body |
 | QWIIC (J10) | GND, 3V3, SDA, SCL | extra I²C sensors |
-| SPARE (J12) | 3V3, GND, TX, RX, IO21 | serial log / extra pin |
+| SPARE (J12) | 3V3, GND, IO21 | extra pin |
 | EXT SW (J11) | 2 pins | your existing panel switch (leave the on-board switch OFF) |
 
 ## GPIO map
@@ -48,25 +48,28 @@ KiCad board, Freerouting routes it, and `export.py` makes the JLCPCB files.
 | 10 / 11 | hip left / right |
 | 12 / 13 | ankle left / right |
 | 14 | RGB LED |
-| 15 / 16 | sound BCLK / LRCLK |
+| 44 / 16 | sound BCLK / LRCLK (rev C: BCLK moved from 15 to 44) |
 | 17 | sound to the amplifier |
 | 18 | sound from the microphone |
 | 19 / 20 | USB D− / D+ |
 | 38, 39, 40, 41, 42 | display RST, DC, SCK, MOSI, CS |
 | 47 | charging status (low = charging) |
 | 48 | amplifier on/off |
-| TX0, RX0, 21 | spare header |
+| 21 | spare header (15 and TX0/43 are free, not brought out) |
 
 The firmware already knows this map: `EMOBOX_Firmware/config.h` switches to it when it is
 built for the ESP32-S3.
 
 ## Ordering at JLCPCB
 
-1. **PCB**: upload `EMOBOX_mainboard_revB_gerbers.zip`. Choose 4 layers, 1.6 mm, any
-   colour, *HASL lead-free* or *ENIG*. Minimum via hole 0.2 mm is needed (the regulators'
-   thermal vias); JLCPCB's 4-layer service supports it.
-2. Turn on **PCB Assembly**, top side, *Standard* (the RGB LED is a Standard-only part).
-3. Upload `EMOBOX_mainboard_revB_BOM.csv` and `EMOBOX_mainboard_revB_CPL.csv`.
+1. **PCB**: upload `EMOBOX_mainboard_revC_gerbers.zip`. Choose **2 layers**, 1.6 mm, 1 oz copper,
+   any colour, *HASL lead-free* or *ENIG*, quantity **5**. Every hole is 0.3 mm or bigger and every
+   via pad 0.5 mm or bigger, so no small-via surcharge.
+2. Turn on **PCB Assembly**, top side, *Standard* (the RGB LED is a Standard-only part), quantity 5.
+   The board is under 70 × 70 mm, so JLCPCB may add break-off rails; accept them.
+3. Upload `EMOBOX_mainboard_revC_BOM.csv` and `EMOBOX_mainboard_revC_CPL.csv`. On the parts page
+   every line must show *confirmed* with enough stock; `EMOBOX_mainboard_revC_ORDER_5_boards.csv`
+   lists the quantity for 5 boards, the parts to watch and a drop-in alternate for each.
 4. **Check the placement preview carefully**: JLCPCB sometimes shows chips turned 90° or
    180° (KiCad and JLCPCB number rotations differently for some footprints). Look at the pin-1
    dot of U1–U10, Q1–Q4, D1–D4 and the USB-C. Fix any in the preview; their engineers also review it.
@@ -80,6 +83,18 @@ built for the ESP32-S3.
 3. Flash the firmware over USB-C (board "ESP32S3 Dev Module", USB CDC on boot, PSRAM OPI, 16 MB flash).
    If it doesn't show up: hold BOOT, tap RESET, release BOOT.
 4. Then fit the battery and the servos, and run the leg check from the app.
+
+## Rev C: what changed (2 layers)
+
+- **Same circuit and parts as rev B**, so the power simulation in `sim/` still applies.
+- **2 copper layers** instead of 4: ground pours on both sides, joined by about 280 vias, with
+  extra vias next to every high-current ground pad (5 V boost, battery FETs, bulk capacitors,
+  amplifier). The 5 V pour stays on the bottom under the caps and servo headers.
+- **Sound clock (BCLK) moved from IO15 to IO44** (module pin 36, beside the mic and amp) so it
+  routes cleanly. `EMOBOX_Firmware/config.h` already uses 44.
+- The left-ankle servo trace was routed around the 5 V converter so it does not split the
+  ground under it.
+- Rule check: 0 errors, 0 unconnected (only silkscreen notes that JLCPCB trims automatically).
 
 ## Rev B: what changed after simulation (details in `sim/SIMULATION.md`)
 
@@ -99,8 +114,10 @@ built for the ESP32-S3.
   and settles in 0.35 ms.
 - **MechNerve logo** added on the silkscreen, bottom right.
 
-## Rev B: known limits, read before ordering
+## Known limits, read before ordering
 
+- A 2-layer board has a weaker ground than rev B's 4 layers. Measure the 5 V rail with all four
+  servos moving on the first board before building all five.
 - Designed and checked in software only (rule check clean, see `DRC_report.txt`; circuit
   simulation in `sim/`). Not built yet. Order 5 boards and measure the 5 V rail with all
   servos moving.
@@ -119,8 +136,10 @@ built for the ESP32-S3.
 ## Rebuilding / editing
 
 Open `kicad/emobox.kicad_pcb` in KiCad 7 or newer to look at or change the board by hand.
-To regenerate it from the scripts (Linux, KiCad 7, Java, Freerouting 1.9):
+To regenerate it from the scripts (Linux, KiCad 7, Java, Freerouting 1.9; never run `build.py` without a stage name, it re-places the board):
 `build.py place` → `build.py dsn` → Freerouting on `out/emobox.dsn` → `build.py finish` →
-(`drc.py` + `build.py stitch`, twice) → `fixups.py` → `logo_silk.py` → `export.py`, `schematic.py`, `render.py`.
+(`drc.py` + `build.py stitch`, twice) → `gnd_vias.py` → `fixups.py` → `logo_silk.py` → `export.py`, `schematic.py`, `render.py`.
+
+The routed board in `kicad/` is the reference: after Freerouting, three nets (FB5, DW_OD, SERVO_ANK_R) were finished with `maze.py` + `apply_route.py` and the 5 V feedback trace was drawn by hand, so a fresh script run will route slightly differently.
 
 The power-supply simulation is in `sim/`: `boost_sim.c` (cycle-by-cycle model, `gcc -O3 boost_sim.c -lm`) and the notebook that runs it.

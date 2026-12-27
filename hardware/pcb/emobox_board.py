@@ -1,4 +1,4 @@
-# EMOBOX main board, rev B: the single source of truth.
+# EMOBOX main board, rev C: the single source of truth.
 # Every part (footprint, value, LCSC number), every connection and every position
 # is defined here; build.py turns it into a KiCad board, routes it and makes the
 # JLCPCB files. Coordinates in mm, origin = board top-left, y grows downwards.
@@ -12,7 +12,7 @@ ESP_PINS = {
     '1': 'GND', '40': 'GND', '41': 'GND', '2': '+3V3', '3': 'ESP_EN',
     # left side
     '4': 'TOUCH1', '5': 'TOUCH2', '6': 'TOUCH3', '7': 'TOUCH4',          # IO4..IO7 touch (header on the left edge)
-    '8': 'I2S_BCLK', '9': 'I2S_LRCLK', '10': 'I2S_DOUT', '11': 'I2S_DIN',  # IO15..IO18
+    '9': 'I2S_LRCLK', '10': 'I2S_DOUT', '11': 'I2S_DIN',                  # IO16..IO18 (IO15 left free in rev C)
     '12': 'SDA', '13': 'USB_DN', '14': 'USB_DP',                           # IO8, IO19, IO20
     # bottom row
     '15': 'BAT_ADC', '17': 'SCL',                                          # IO3, IO9
@@ -20,6 +20,7 @@ ESP_PINS = {
     '22': 'LED_DIN', '23': 'IO21', '24': 'CHRG_SENSE', '25': 'AMP_SD',     # IO14, IO21, IO47, IO48
     # right side (next to the display header)
     '27': 'BOOT',                                                          # IO0
+    '36': 'I2S_BCLK',                                                      # IO44 (RXD0; rev C: shorter path to mic + amp)
     '31': 'LCD_RST', '32': 'LCD_DC', '33': 'LCD_SCK', '34': 'LCD_MOSI', '35': 'LCD_CS',  # IO38..IO42
     '38': 'LCD_BL', '39': 'IMU_INT',                                       # IO2, IO1 (TX0/RX0 unused: USB is the console)
 }
@@ -33,7 +34,7 @@ GPIO_TABLE = [  # for the firmware and the docs
     ('IO10 / IO11', 'Left hip / right hip servo'),
     ('IO12 / IO13', 'Left ankle / right ankle servo'),
     ('IO14', 'RGB status LED'),
-    ('IO15 / IO16', 'Sound clock BCLK / LRCLK (speaker amp + mic)'),
+    ('IO44 / IO16', 'Sound clock BCLK / LRCLK (speaker amp + mic)'),
     ('IO17', 'Sound out to the amplifier'),
     ('IO18', 'Sound in from the microphone'),
     ('IO19 / IO20', 'USB D- / D+ (program and charge over one cable)'),
@@ -253,7 +254,7 @@ POWER_POURS = [
 
 # silkscreen labels (text, x, y, rotation, height mm), added after routing
 LABELS = [
-    ('EMOBOX  rev B', 37.0, 50.6, 0, 1.2),
+    ('EMOBOX  rev C', 37.0, 50.6, 0, 1.2),
     ('mechnerve', 56.0, 50.6, 0, 0.9),
     ('BATTERY', 2.2, 36.2, 90, 0.8), ('+', 1.4, 27.0, 0, 0.9),
     ('SPEAKER', 64.6, 12.2, 0, 0.8),
