@@ -1,6 +1,9 @@
 package com.emobox.emobox_app
 
 import android.app.Notification
+import android.content.ComponentName
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
@@ -36,14 +39,19 @@ class EmoNotifListener : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
+        connected = true
         RobotLink.start(this)
         tick.removeCallbacks(hourly)
         tick.postDelayed(hourly, 60_000L)
     }
 
     override fun onListenerDisconnected() {
+        connected = false
         tick.removeCallbacks(hourly)
         RobotLink.stop()
+        // Android unbinds the listener after an app update or when memory is short, and on
+        // some phones never binds it again by itself: ask for it straight back
+        rebind(this)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
@@ -59,8 +67,9 @@ class EmoNotifListener : NotificationListenerService() {
         if (!Prefs.allowed(this).contains(pkg) && !(Prefs.otherApps(this) && !known)) return
 
         val ex = n.extras
-        val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
-        val text = (ex.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: ex.getCharSequence(Notification.EXTRA_TEXT))?.toString() ?: ""
+        val title = (ex.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE) ?: ex.getCharSequence(Notification.EXTRA_TITLE))?.toString() ?: ""
+        val text = latestMessage(ex, title)
+            ?: (ex.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: ex.getCharSequence(Notification.EXTRA_TEXT))?.toString() ?: ""
         if (title.isBlank() && text.isBlank()) return
 
         // apps often post the same notification several times: skip repeats for 5 s
@@ -87,6 +96,28 @@ class EmoNotifListener : NotificationListenerService() {
     }
 
     companion object {
+        /** True while Android has the listener running. */
+        @Volatile var connected = false
+
+        fun rebind(c: android.content.Context) {
+            if (Build.VERSION.SDK_INT >= 24) {
+                try { NotificationListenerService.requestRebind(ComponentName(c, EmoNotifListener::class.java)) } catch (_: Exception) {}
+            }
+        }
+
+        /**
+         * Chat apps (WhatsApp, Messages, Telegram...) keep a whole thread in one notification.
+         * Its plain text is often a summary ("3 new messages"); the newest line is the real one.
+         */
+        @Suppress("DEPRECATION")
+        fun latestMessage(ex: Bundle, title: String): String? {
+            val msgs = try { ex.getParcelableArray(Notification.EXTRA_MESSAGES) } catch (e: Exception) { null } ?: return null
+            val last = msgs.lastOrNull() as? Bundle ?: return null
+            val text = last.getCharSequence("text")?.toString()?.takeIf { it.isNotBlank() } ?: return null
+            val sender = last.getCharSequence("sender")?.toString()
+            return if (!sender.isNullOrBlank() && sender != title) "$sender: $text" else text
+        }
+
         /** JSON for the robot, shortened so it fits in one Bluetooth packet. */
         fun buildMessage(app: String, title: String, text: String, icon: String, limit: Int): String {
             var msg = cut(ascii(text), 110)

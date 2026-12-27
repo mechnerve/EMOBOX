@@ -7,6 +7,9 @@
 //   reconnect on its own and the screen stays where it is.
 // * Sliders use sendLive(): at most ~12 updates per second, always ending on the
 //   final value, so dragging feels instant without flooding the robot.
+// * 2.5.1: long robot messages arrive in pieces (firmware 2.6.3+) and are joined here;
+//   one lost receipt no longer shows a warning (two in a row do), and a link that stops
+//   answering is reopened by itself. See link_protocol.dart.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
@@ -17,6 +20,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'link_protocol.dart';
 import 'notif_forwarder.dart';
 import 'ota_transfer.dart';
 
@@ -79,8 +83,11 @@ class BotLink extends ChangeNotifier {
   bool _wantConnected = false; // user wants to be connected (reconnect if dropped)
   Timer? _retry;
   int _retryCount = 0;
-  int _nextId = 1;
-  final Map<int, Timer> _awaitingAck = {};
+  final AckIds _ids = AckIds();
+  final FrameAssembler _frames = FrameAssembler();
+  final LinkHealth _health = LinkHealth();
+  Timer? _healthTimer;
+  bool _reopening = false;
   final Map<String, Map<String, dynamic>> _liveLatest = {};
   final Map<String, Timer> _liveTimers = {};
   final Map<String, DateTime> _liveLastSent = {};
@@ -152,7 +159,13 @@ class BotLink extends ChangeNotifier {
     error = null;
     _set(LinkStatus.connecting);
     await stopScan();
-    final ok = await _open(d);
+    var ok = await _open(d);
+    if (!ok && _wantConnected) {
+      // Android often fails the first try with a stale radio state (error 133 or a timeout)
+      // although the robot is right there: one quiet second try fixes most of these
+      await Future.delayed(const Duration(milliseconds: 1200));
+      if (_wantConnected) ok = await _open(d);
+    }
     if (!ok) {
       _wantConnected = false;
       _set(LinkStatus.offline);
@@ -173,11 +186,10 @@ class BotLink extends ChangeNotifier {
         if (c.uuid == otaUuid) ota = c;
       }
 
-      if (Platform.isAndroid && d.mtuNow < 100) {
-        try {
-          await d.requestMtu(247);
-        } catch (_) {/* long writes still work */}
-      }
+      if (Platform.isAndroid) await _askBigPackets(d);
+      _frames.reset();
+      _health.reset();
+      _ids.reset();
       final valSub = st.onValueReceived.listen(_onData);
       d.cancelWhenDisconnected(valSub);
       await st.setNotifyValue(true);
@@ -189,6 +201,8 @@ class BotLink extends ChangeNotifier {
       _connSub = d.connectionState.listen(_onConnectionState);
       _set(LinkStatus.connected);
       _retryCount = 0;
+      _healthTimer?.cancel();
+      _healthTimer = Timer.periodic(const Duration(seconds: 1), (_) => _checkHealth());
 
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('last_bot', d.remoteId.str);
@@ -208,8 +222,45 @@ class BotLink extends ChangeNotifier {
     }
   }
 
+  /// Big packets (247). The first request can fail when the background notification
+  /// service is talking to the robot at the same moment: then try once more.
+  Future<void> _askBigPackets(BluetoothDevice d) async {
+    for (var i = 0; i < 2 && d.mtuNow < 247; i++) {
+      try {
+        await d.requestMtu(247, timeout: 4);
+      } catch (_) {/* robots 2.6.3+ ask by themselves; older ones split long writes */}
+      if (d.mtuNow >= 100) break;
+      await Future.delayed(const Duration(milliseconds: 700));
+    }
+  }
+
+  void _checkHealth() {
+    if (!connected || !_robotSendsAcks) return;
+    final a = _health.check(DateTime.now());
+    final problem = a != LinkAction.ok;
+    if (problem != linkProblem) {
+      linkProblem = problem;
+      notifyListeners();
+    }
+    if (a == LinkAction.reopen) _reopen();
+  }
+
+  /// The link looks open but the robot stopped answering: close it and let the
+  /// automatic reconnect open a fresh one.
+  Future<void> _reopen() async {
+    final d = device;
+    if (_reopening || d == null || !_wantConnected) return;
+    _reopening = true;
+    debugPrint('EMOBOX: robot not answering - reopening the link');
+    try {
+      await d.disconnect();          // -> _onConnectionState -> reconnect
+    } catch (_) {}
+    _reopening = false;
+  }
+
   void _onConnectionState(BluetoothConnectionState s) {
     if (s != BluetoothConnectionState.disconnected) return;
+    _healthTimer?.cancel();
     _cmd = null;
     _ota = null;
     _clearAcks();
@@ -238,6 +289,7 @@ class BotLink extends ChangeNotifier {
   Future<void> disconnect() async {
     _wantConnected = false;
     _retry?.cancel();
+    _healthTimer?.cancel();
     final d = device;
     _cmd = null;
     _clearAcks();
@@ -274,7 +326,7 @@ class BotLink extends ChangeNotifier {
   Future<void> send(Map<String, dynamic> msg) {
     final c = _cmd;
     if (c == null) return Future.value();
-    final id = _nextId++;
+    final id = _ids.next();
     final withId = {...msg, 'id': id};
     final bytes = utf8.encode(jsonEncode(withId));
     if (bytes.length > 500) {
@@ -289,21 +341,15 @@ class BotLink extends ChangeNotifier {
       try {
         await c.write(bytes, allowLongWrite: long).timeout(const Duration(seconds: 6));
         if (_robotSendsAcks) {
-          _awaitingAck[id] = Timer(const Duration(seconds: 3), () {
-            _awaitingAck.remove(id);
-            if (!linkProblem) {
-              linkProblem = true;
-              notifyListeners();
-            }
-          });
+          _health.sent(id, DateTime.now());
         } else if (linkProblem) {
           linkProblem = false;
           notifyListeners();
         }
       } catch (e) {
         debugPrint('EMOBOX write failed: $e');
-        linkProblem = true;
-        notifyListeners();
+        _health.writeFailed();
+        _checkHealth();
       }
     });
     return _writeChain;
@@ -331,10 +377,11 @@ class BotLink extends ChangeNotifier {
   }
 
   void _clearAcks() {
-    for (final t in _awaitingAck.values) {
-      t.cancel();
+    _health.reset();
+    if (linkProblem) {
+      linkProblem = false;
+      notifyListeners();
     }
-    _awaitingAck.clear();
   }
 
   Future<void> syncTime() {
@@ -364,22 +411,26 @@ class BotLink extends ChangeNotifier {
 
   // ---------------------------------------------------------------- receiving
   void _onData(List<int> value) {
+    final whole = _frames.add(value);   // pieces of a long message are joined first
+    if (whole == null) return;
     try {
-      final m = jsonDecode(utf8.decode(value, allowMalformed: true)) as Map<String, dynamic>;
+      final m = jsonDecode(whole) as Map<String, dynamic>;
+      final now = DateTime.now();
       switch (m['t']) {
         case 'ack':
-          final id = (m['id'] as num?)?.toInt();
-          _awaitingAck.remove(id)?.cancel();
-          if (linkProblem && _awaitingAck.isEmpty) {
+          _health.acked((m['id'] as num?)?.toInt() ?? -1, now);
+          if (linkProblem && !_health.problem) {
             linkProblem = false;
             notifyListeners();
           }
           return; // nothing else changed
         case 'state':
+          _health.received(now, isState: true);
           state = m;
           stateSeq++;
           break;
         case 'cfg':
+          _health.received(now);
           cfg = m;
           break;
         case 'clk':

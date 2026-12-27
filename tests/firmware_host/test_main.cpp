@@ -28,6 +28,24 @@ int g_servoUs[4] = {1450, 1450, 1450, 1450};
 std::map<std::string, std::vector<uint8_t>> g_nvs;
 std::vector<std::string> g_sent;
 int g_conns = 0;
+std::vector<uint16_t> g_handles; std::map<uint16_t, uint16_t> g_mtu;
+std::vector<std::pair<uint16_t, std::string>> g_rawFrames;
+int g_mtuRequests = 0; bool g_phoneAnswersMtu = true;
+static uint16_t g_nextHandle = 1;
+static std::map<uint16_t, std::string> g_partial;
+// the phone app's side: whole JSON messages, put back together from split packets
+// (0x02 = more follows, 0x03 = last piece). Only the oldest link is logged in g_sent
+// (both links belong to the same phone); every link's messages are in g_rx.
+static std::map<uint16_t, std::vector<std::string>> g_rx;
+void g_deliver(uint16_t h, const std::string& f) {
+  std::string whole; bool done = false;
+  if (!f.empty() && (uint8_t)f[0] == 0x02) g_partial[h] += f.substr(1);
+  else if (!f.empty() && (uint8_t)f[0] == 0x03) { whole = g_partial[h] + f.substr(1); g_partial[h].clear(); done = true; }
+  else { whole = f; g_partial[h].clear(); done = true; }
+  if (!done) return;
+  g_rx[h].push_back(whole);
+  if (!g_handles.empty() && h == g_handles.front()) g_sent.push_back(whole);
+}
 std::string g_advName;
 bool g_advertising = false;
 std::vector<NimBLECharacteristic*> g_chars;
@@ -55,8 +73,18 @@ static void run(uint32_t ms) {                  // run loop() for ms of simulate
   while (g_ms < end) { loop(); g_ms += 4; }
 }
 static NimBLECharacteristic* chr(const char* uuid) { for (auto c : g_chars) if (c->uuid == uuid) return c; return nullptr; }
-static void phoneConnect() { g_conns++; NimBLEConnInfo i; g_server->cb->onConnect(g_server, i); }
-static void phoneDisconnect() { g_conns--; NimBLEConnInfo i; g_server->cb->onDisconnect(g_server, i, 0x13); }
+// a phone link; mtu = packet size the phone agreed before the robot asks (23 = Bluetooth minimum)
+static uint16_t phoneConnect(uint16_t mtu = 247) {
+  uint16_t h = g_nextHandle++; g_handles.push_back(h); g_mtu[h] = mtu; g_conns++;
+  NimBLEConnInfo i; i.h = h; g_server->cb->onConnect(g_server, i); return h;
+}
+static void phoneDisconnect(uint16_t h = 0) {
+  if (g_handles.empty()) return;
+  if (!h) h = g_handles.back();
+  for (size_t k = 0; k < g_handles.size(); k++) if (g_handles[k] == h) { g_handles.erase(g_handles.begin() + k); break; }
+  g_conns--; g_mtu.erase(h); g_partial.erase(h);
+  NimBLEConnInfo i; i.h = h; g_server->cb->onDisconnect(g_server, i, 0x13);
+}
 static void phoneWrite(const char* json) {
   auto c = chr(BLE_CMD_UUID); c->value = json; NimBLEConnInfo i; c->cb->onWrite(c, i);
 }
@@ -322,6 +350,105 @@ int main(int argc, char** argv) {
   CHECK(ble.connected(), "robot stays connected while the other link is still up");
   phoneDisconnect(); run(100);
   CHECK(!ble.connected(), "fully disconnected after both links close");
+
+  // ---- Bluetooth link in bad conditions: the "not confirming, move closer" bug ----
+  // A link where the phone never agreed bigger packets has room for only 20 bytes per
+  // notification. Receipts for command numbers >= 100 are 21+ bytes and used to arrive cut
+  // off, so the app thought the robot was out of range while it was right next to it.
+  auto acksOn = [](uint16_t h, std::vector<uint32_t> ids) {
+    std::vector<uint32_t> got;
+    for (auto& m : g_rx[h]) { JsonDocument x; if (!deserializeJson(x, m) && x["t"] == "ack") got.push_back(x["id"].as<uint32_t>()); }
+    for (auto id : ids) if (std::find(got.begin(), got.end(), id) == got.end()) return false;
+    return true;
+  };
+  auto allJson = [](uint16_t h) {
+    for (auto& m : g_rx[h]) { JsonDocument x; if (deserializeJson(x, m)) { printf("     bad: %.40s\n", m.c_str()); return false; } }
+    return !g_rx[h].empty();
+  };
+  auto framesFit = [](uint16_t h, size_t room) {
+    for (auto& f : g_rawFrames) if (f.first == h && f.second.size() > room) return false;
+    return true;
+  };
+  printf("== small Bluetooth packets (phone kept the 23-byte minimum)\n");
+  {
+    g_phoneAnswersMtu = false; g_rawFrames.clear();
+    uint16_t h = phoneConnect(23); run(300);
+    CHECK(g_mtuRequests > 0, "robot asks the phone for bigger packets itself");
+    CHECK(allJson(h), "config/state/legs arrive whole even at 20 bytes per packet (split and joined)");
+    CHECK(framesFit(h, 20), "no packet is longer than the link allows");
+    g_rx[h].clear();
+    phoneWrite("{\"c\":\"get\",\"id\":7}"); phoneWrite("{\"c\":\"mood\",\"v\":\"happy\",\"id\":150}");
+    phoneWrite("{\"c\":\"mood\",\"v\":\"sad\",\"id\":123456}"); run(200);
+    CHECK(acksOn(h, {7, 150, 123456}), "receipts for command numbers 7, 150 and 123456 all arrive readable");
+    CHECK(allJson(h), "every message on the small-packet link is valid JSON");
+    phoneDisconnect(h); run(100);
+    g_phoneAnswersMtu = true;
+  }
+  printf("== phone agrees bigger packets when the robot asks\n");
+  {
+    uint16_t h = phoneConnect(23); run(300);
+    CHECK(g_mtu[h] == 247, "packet size goes up to 247 after the robot's request");
+    g_rx[h].clear(); phoneWrite("{\"c\":\"get\",\"id\":9001}"); run(200);
+    CHECK(acksOn(h, {9001}) && allJson(h), "receipt and full config arrive");
+    phoneDisconnect(h); run(100);
+  }
+  printf("== two links with different packet sizes (app + background service)\n");
+  {
+    g_phoneAnswersMtu = false;
+    uint16_t a = phoneConnect(247), b = phoneConnect(23); run(300);
+    g_rx[a].clear(); g_rx[b].clear();
+    phoneWrite("{\"c\":\"get\",\"id\":321}"); run(200);
+    CHECK(acksOn(a, {321}) && acksOn(b, {321}), "both links get the receipt");
+    CHECK(allJson(a) && allJson(b), "both links get whole messages");
+    CHECK(framesFit(b, 20) && framesFit(a, 244), "each link's packets fit its own size");
+    phoneDisconnect(b); phoneDisconnect(a); run(100);
+    g_phoneAnswersMtu = true;
+  }
+  printf("== burst of commands (fast slider) - none lost\n");
+  {
+    uint16_t h = phoneConnect(); run(200); g_rx[h].clear();
+    std::vector<uint32_t> ids;
+    for (int i = 0; i < 18; i++) { char m[80]; snprintf(m, sizeof m, "{\"c\":\"look\",\"x\":0.%d,\"y\":0.1,\"id\":%d}", i % 9, 500 + i); phoneWrite(m); ids.push_back(500 + i); }
+    run(300);
+    CHECK(acksOn(h, ids), "18 commands sent at once: every one confirmed");
+    printf("== notifications in every robot mode\n");
+    auto notif = [&](const char* title) {
+      char m[200]; snprintf(m, sizeof m, "{\"c\":\"notify\",\"app\":\"WhatsApp\",\"title\":\"%s\",\"msg\":\"hello\",\"icon\":\"W\",\"id\":%u}", title, (unsigned)(700 + g_ms % 1000));
+      phoneWrite(m); run(200);
+      return (g_frames.back() + g_ops).find(std::string("txt:") + title) != std::string::npos;
+    };
+    phoneWrite("{\"c\":\"mode\",\"v\":\"clock\"}"); run(200);
+    CHECK(notif("Anu"), "shown over the clock");
+    run(9000); CHECK(mode == MODE_CLOCK, "clock comes back after the notification");
+    phoneWrite("{\"c\":\"set\",\"sleep\":1}"); phoneWrite("{\"c\":\"mode\",\"v\":\"pet\"}"); run(62000);
+    CHECK(mode == MODE_SLEEP, "robot asleep");
+    CHECK(notif("Ravi"), "a notification wakes it and is shown");
+    phoneWrite("{\"c\":\"move\",\"v\":\"fwd\",\"n\":4}"); run(300);
+    CHECK(notif("Mom"), "shown while walking");
+    run(9000);
+    phoneWrite("{\"c\":\"set\",\"notif\":false}"); run(100); g_rx[h].clear();
+    size_t fr = g_frames.size(); phoneWrite("{\"c\":\"notify\",\"app\":\"X\",\"title\":\"Hidden\",\"msg\":\"m\",\"id\":42424}"); run(300);
+    bool shown = false; for (size_t k = fr; k < g_frames.size(); k++) if (g_frames[k].find("Hidden") != std::string::npos) shown = true;
+    CHECK(!shown && acksOn(h, {42424}), "notifications switched off on the robot: not shown, still confirmed");
+    phoneWrite("{\"c\":\"set\",\"notif\":true,\"sleep\":10}"); run(100);
+    printf("== link check (ping) does not keep the robot awake\n");
+    phoneWrite("{\"c\":\"set\",\"sleep\":1}"); run(62000);
+    CHECK(mode == MODE_SLEEP, "asleep again");
+    g_rx[h].clear(); phoneWrite("{\"c\":\"ping\",\"id\":31337}"); run(200);
+    CHECK(acksOn(h, {31337}) && mode == MODE_SLEEP, "ping is confirmed and the robot stays asleep");
+    phoneWrite("{\"c\":\"set\",\"sleep\":10}"); run(100);
+    printf("== connect / disconnect 30 times\n");
+    phoneDisconnect(h); run(50);
+    bool okAll = true;
+    for (int i = 0; i < 30; i++) {
+      uint16_t k = phoneConnect(i % 3 == 0 ? 23 : 247); run(120);
+      char m[60]; snprintf(m, sizeof m, "{\"c\":\"get\",\"id\":%d}", 1000 + i); phoneWrite(m); run(120);
+      if (!acksOn(k, {(uint32_t)(1000 + i)}) || !allJson(k)) okAll = false;
+      phoneDisconnect(k); run(60);
+    }
+    CHECK(okAll && !ble.connected() && g_advertising, "every reconnect works, robot visible again afterwards");
+    phoneConnect(); run(200);
+  }
 
   printf("== factory reset\n");
   phoneWrite("{\"c\":\"factory\"}"); run(50);

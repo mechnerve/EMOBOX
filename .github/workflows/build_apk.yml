@@ -82,6 +82,13 @@ jobs:
         working-directory: build_app
         run: flutter test
 
+      - name: Background notification link rules (Kotlin, runs on the computer)
+        run: |
+          command -v kotlinc || sudo snap install kotlin --classic
+          kotlinc emobox_app/android/app/src/main/kotlin/com/emobox/emobox_app/LinkPolicy.kt \
+                  emobox_app/tools/kotlin_test/LinkPolicyTest.kt -include-runtime -d /tmp/linkpolicy.jar
+          java -jar /tmp/linkpolicy.jar
+
       - name: Build APKs (universal + one per processor; retries if a package server is busy)
         working-directory: build_app
         run: |

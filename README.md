@@ -186,7 +186,10 @@ After that you can close or swipe away the app.
 - Service `6e7b0001-5d1e-4c6a-9a43-454d4f424f58`
 - Write commands to `…0002…`. Read and get updates from `…0003…`.
 
-Every message is one JSON object, up to about 240 bytes.
+Every message is one JSON object, up to about 240 bytes. Commands with an `"id"` get a receipt
+`{"t":"ack","id":..}`. From firmware 2.6.3 the robot asks the phone for big packets itself, and
+a message longer than one packet comes in pieces: `0x02` + part … `0x03` + last part (a packet
+starting with `{` is a whole message). `{"c":"ping","id":N}` checks the link without waking the robot.
 
 **Phone → robot**
 ```
@@ -228,6 +231,21 @@ Every message is one JSON object, up to about 240 bytes.
   - If anything fails to build, send me the error text and I'll fix it.
 
 ---
+
+## Firmware 2.6.3 / app 2.5.1 – Bluetooth and notification fixes
+- **Fixed "The robot is not confirming commands. Move closer" with the phone right beside the
+  robot.** On some phones the link stayed at the smallest Bluetooth packet (20 bytes). Every
+  receipt for command number 100 and up is longer than that and arrived cut off, so the app
+  wrongly thought the robot was out of range; the robot's settings and status were cut off too.
+  The robot now asks for big packets itself and splits long messages; the app joins them.
+- The robot's command queue holds 20 instead of 8, so a fast slider plus a notification never
+  loses a command. Printing to the USB serial port can no longer stall it.
+- App: the warning only appears after two receipts in a row go missing, the app asks for big
+  packets again if the first try failed, and a link that stops answering is reopened by itself.
+- Notifications (Android): the background link waits for the robot in the background and
+  connects as soon as it is in range (no more one-minute waits), drops notifications older
+  than 2 minutes instead of showing them late, reopens a stuck link, uses the newest line of
+  chat apps' message threads, and restarts the notification listener if Android stopped it.
 
 ## Version 2.0 – what changed
 **Firmware 2.0**

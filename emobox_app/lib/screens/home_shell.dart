@@ -127,7 +127,7 @@ class _HomeShellState extends State<HomeShell> {
       return _Banner(
         color: Emo.red,
         icon: Icons.warning_amber_rounded,
-        text: 'The robot is not confirming commands. Move closer.',
+        text: 'The robot is not answering. Checking the link…',
         action: 'Reconnect',
         onAction: () async {
           final d = link.device;

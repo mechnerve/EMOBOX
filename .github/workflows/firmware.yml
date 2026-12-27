@@ -1,6 +1,6 @@
 # EMOBOX robot firmware:
 #  1. runs the firmware on a PC with simulated hardware (screen, servos, Bluetooth,
-#     flash, firmware update with lost/doubled packets, rollback) - 77 checks
+#     flash, firmware update with lost/doubled packets, rollback) - 145 checks
 #  2. compiles it with the real Espressif compiler on ESP32 core 3.x and 4.x
 #  3. on main: publishes the .bin as a GitHub release "fw-<version>-build-<N>",
 #     which the phone app offers as a robot update (Settings > Robot software)

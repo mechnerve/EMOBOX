@@ -55,8 +55,9 @@ extern SerialSim Serial;
 struct EspSim { bool restarted = false; void restart() { restarted = true; } uint32_t getFreeHeap() { return 200000; } uint32_t getMaxAllocHeap() { return 90000; } };
 extern EspSim ESP;
 // FreeRTOS queue
-typedef std::deque<std::string>* QueueHandle_t;
+struct SimQueue { std::deque<std::string> d; int cap; };
+typedef SimQueue* QueueHandle_t;
 #define pdTRUE 1
-inline QueueHandle_t xQueueCreate(int, int) { return new std::deque<std::string>(); }
-inline int xQueueSend(QueueHandle_t q, const void* d, int) { if (q->size() >= 8) return 0; q->push_back((const char*)d); return 1; }
-inline int xQueueReceive(QueueHandle_t q, void* out, int) { if (q->empty()) return 0; strcpy((char*)out, q->front().c_str()); q->pop_front(); return 1; }
+inline QueueHandle_t xQueueCreate(int len, int) { return new SimQueue{{}, len}; }   // holds len items, like FreeRTOS
+inline int xQueueSend(QueueHandle_t q, const void* d, int) { if ((int)q->d.size() >= q->cap) return 0; q->d.push_back((const char*)d); return 1; }
+inline int xQueueReceive(QueueHandle_t q, void* out, int) { if (q->d.empty()) return 0; strcpy((char*)out, q->d.front().c_str()); q->d.pop_front(); return 1; }

@@ -15,7 +15,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import org.json.JSONObject
-import java.util.ArrayDeque
 import java.util.TimeZone
 import java.util.UUID
 
@@ -25,8 +24,13 @@ import java.util.UUID
  * shares the same radio link between both.
  *
  * Steps: connect -> find the EMOBOX service -> ask for bigger packets (max 2 s)
- * -> ready. Any step that stalls is restarted by a watchdog. While the robot is
- * off or out of range it retries: 5 s, 10 s, 20 s ... up to once a minute.
+ * -> ready. A stuck step is restarted by a watchdog.
+ *
+ * 2.5.1: when the robot is away, the link no longer retries on a timer (which could
+ * leave a minute-long gap after the robot came back): Android waits for the robot in
+ * the background and connects the moment it is in range. Notifications older than
+ * 2 minutes are dropped instead of shown late, and a link whose writes get stuck is
+ * reopened. Rules in LinkPolicy.kt.
  */
 @SuppressLint("MissingPermission")   // checked in hasPermission()
 object RobotLink {
@@ -42,10 +46,13 @@ object RobotLink {
     private var cmd: BluetoothGattCharacteristic? = null
     private var state = St.IDLE
     private var stepStarted = 0L
-    private var retryDelay = 5_000L
+    private var failedAttempts = 0
+    private var autoConnecting = false
     private var writing = false
     private var writeStarted = 0L
-    private val queue = ArrayDeque<ByteArray>()
+    private var badWrites = 0
+    private var retryPending = false
+    private val queue = ArrayDeque<LinkPolicy.Item>()
 
     /** Last status, shown in the app's Alerts tab. */
     @Volatile var status: String = "off"
@@ -66,13 +73,13 @@ object RobotLink {
         main.post { closeGatt(); state = St.IDLE; queue.clear(); setStatus("off") }
     }
 
-    /** Queue a JSON message; sent now if connected, else when the robot comes back (last 5 kept). */
-    fun send(json: String) {
+    /** Queue a JSON message; sent now if connected, else when the robot comes back. */
+    fun send(json: String, notification: Boolean = true) {
         main.post {
-            while (queue.size >= 5) queue.removeFirst()
-            queue.addLast(json.toByteArray(Charsets.UTF_8))
+            queue.addLast(LinkPolicy.Item(json.toByteArray(Charsets.UTF_8), System.currentTimeMillis(), notification))
+            LinkPolicy.prune(queue, System.currentTimeMillis())
             val c = ctx
-            if (state == St.IDLE && c != null) { retryDelay = 5_000L; startNow(c) }   // try at once
+            if (state == St.IDLE && c != null) startNow(c)          // try at once
             pump()
         }
     }
@@ -96,16 +103,17 @@ object RobotLink {
         if (!hasPermission(c)) { setStatus("no Bluetooth permission"); return }
         val mgr = c.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager?
         val adapter: BluetoothAdapter? = mgr?.adapter
-        if (adapter == null || !adapter.isEnabled) { setStatus("phone Bluetooth is off"); retryLater(); return }
+        if (adapter == null || !adapter.isEnabled) { failedAttempts++; setStatus("phone Bluetooth is off"); retryLater(); return }
         if (!BluetoothAdapter.checkBluetoothAddress(addr)) { setStatus("bad robot address"); return }
         try {
             val dev = adapter.getRemoteDevice(addr)
             closeGatt()
+            autoConnecting = LinkPolicy.useAutoConnect(failedAttempts)
             state = St.CONNECTING
             stepStarted = System.currentTimeMillis()
-            setStatus("connecting...")
-            gatt = if (Build.VERSION.SDK_INT >= 23) dev.connectGatt(c, false, callback, BluetoothDevice.TRANSPORT_LE)
-                   else dev.connectGatt(c, false, callback)
+            setStatus(if (autoConnecting) "waiting for the robot to be in range..." else "connecting...")
+            gatt = if (Build.VERSION.SDK_INT >= 23) dev.connectGatt(c, autoConnecting, callback, BluetoothDevice.TRANSPORT_LE)
+                   else dev.connectGatt(c, autoConnecting, callback)
         } catch (e: SecurityException) {
             setStatus("no Bluetooth permission"); state = St.IDLE
         } catch (e: Exception) {
@@ -115,13 +123,14 @@ object RobotLink {
 
     private fun retryLater() {
         val c = ctx ?: return
-        main.postDelayed({ if (state == St.IDLE) startNow(c) }, retryDelay)
-        retryDelay = (retryDelay * 2).coerceAtMost(60_000L)
+        if (retryPending) return
+        retryPending = true
+        main.postDelayed({ retryPending = false; if (state == St.IDLE) startNow(c) }, LinkPolicy.retryDelay(failedAttempts))
     }
 
     private fun closeGatt() {
         val g = gatt
-        gatt = null; cmd = null; writing = false
+        gatt = null; cmd = null; writing = false; badWrites = 0
         if (g != null) {
             try { g.disconnect() } catch (_: Exception) {}
             try { g.close() } catch (_: Exception) {}
@@ -130,6 +139,7 @@ object RobotLink {
 
     private fun fail(why: String) {
         setStatus(why)
+        failedAttempts++
         closeGatt()
         state = St.IDLE
         retryLater()
@@ -141,10 +151,20 @@ object RobotLink {
             val now = System.currentTimeMillis()
             val age = now - stepStarted
             when (state) {
-                St.CONNECTING -> if (age > 35_000L) fail("robot not found - will retry")
+                St.CONNECTING -> if (age > LinkPolicy.connectTimeout(autoConnecting)) {
+                    if (autoConnecting) { failedAttempts = maxOf(failedAttempts, 1); closeGatt(); state = St.IDLE; ctx?.let { startNow(it) } }
+                    else fail("robot not found - waiting for it in the background")
+                }
                 St.DISCOVERING -> if (age > 10_000L) fail("service search stuck - retrying")
                 St.MTU -> if (age > 2_000L) becomeReady()          // carry on with small packets
-                St.READY -> if (writing && now - writeStarted > 5_000L) { writing = false; pump() }
+                St.READY -> {
+                    if (writing && now - writeStarted > LinkPolicy.WRITE_TIMEOUT_MS) {
+                        writing = false
+                        if (++badWrites >= LinkPolicy.BAD_WRITES_BEFORE_RECONNECT) fail("link stuck - reconnecting")
+                        else pump()
+                    }
+                    LinkPolicy.prune(queue, now)
+                }
                 St.IDLE -> {}
             }
             if (state != St.IDLE) main.postDelayed(this, 3_000L)
@@ -154,8 +174,10 @@ object RobotLink {
     private fun becomeReady() {
         if (state == St.READY) return
         state = St.READY
-        retryDelay = 5_000L
+        failedAttempts = 0
+        badWrites = 0
         setStatus("connected")
+        LinkPolicy.prune(queue, System.currentTimeMillis())
         syncTime()
         pump()
     }
@@ -164,12 +186,12 @@ object RobotLink {
         if (state != St.READY || writing || queue.isEmpty()) return
         val g = gatt ?: return
         val ch = cmd ?: return
-        val data = queue.removeFirst()
+        val item = queue.removeFirst()
         val ok = try {
             @Suppress("DEPRECATION")
             ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT   // with reply; Android splits long ones
             @Suppress("DEPRECATION")
-            ch.setValue(data)
+            ch.setValue(item.data)
             @Suppress("DEPRECATION")
             g.writeCharacteristic(ch)
         } catch (e: Exception) { false }
@@ -177,7 +199,7 @@ object RobotLink {
             writing = true
             writeStarted = System.currentTimeMillis()
         } else {
-            queue.addFirst(data)
+            queue.addFirst(item)
             main.postDelayed({ pump() }, 300L)
         }
     }
@@ -186,7 +208,7 @@ object RobotLink {
         val now = System.currentTimeMillis()
         val tz = TimeZone.getDefault().getOffset(now) / 60000
         val j = JSONObject().put("c", "time").put("t", now / 1000).put("tz", tz).toString()
-        queue.addFirst(j.toByteArray(Charsets.UTF_8))
+        queue.addFirst(LinkPolicy.Item(j.toByteArray(Charsets.UTF_8), now, false))
     }
 
     private val callback: BluetoothGattCallback = object : BluetoothGattCallback() {
@@ -203,8 +225,10 @@ object RobotLink {
                         catch (e: Exception) { fail("service search error") }
                     }, 400L)
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                    fail(if (state == St.CONNECTING) "robot not reachable ($status) - will retry"
-                         else "disconnected ($status) - will reconnect")
+                    // robot switched off or carried away: wait for it in the background
+                    if (state == St.READY) failedAttempts = 0
+                    fail(if (state == St.CONNECTING) "robot not reachable ($status) - waiting for it"
+                         else "disconnected ($status) - waiting for the robot")
                 }
             }
         }
@@ -235,7 +259,10 @@ object RobotLink {
             main.post {
                 if (g != gatt) return@post
                 writing = false
-                if (status != BluetoothGatt.GATT_SUCCESS) Log.w(TAG, "write status $status")
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    Log.w(TAG, "write status $status")
+                    if (++badWrites >= LinkPolicy.BAD_WRITES_BEFORE_RECONNECT) { fail("writes failing ($status) - reconnecting"); return@post }
+                } else badWrites = 0
                 pump()
             }
         }

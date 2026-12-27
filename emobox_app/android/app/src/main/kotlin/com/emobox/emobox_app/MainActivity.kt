@@ -19,7 +19,13 @@ class MainActivity : FlutterActivity() {
         Updater.appVisible = true
         Updater.schedule(this)                                   // hourly checks, even after a reboot
         Updater.maybeCheck(this, minGapMs = Updater.OPEN_CHECK_MS) // and whenever the app is opened
+        // notification access is on but Android stopped the listener (after an update, or to
+        // save memory): bring it back, else notifications silently stop reaching the robot
+        if (notifAccessOn() && !EmoNotifListener.connected) EmoNotifListener.rebind(this)
     }
+
+    private fun notifAccessOn(): Boolean =
+        (Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: "").contains(packageName)
 
     // onStop (not onPause): a permission pop-up pauses the app but it is still in use
     override fun onStop() {
@@ -53,17 +59,16 @@ class MainActivity : FlutterActivity() {
                     Prefs.save(this, call.arguments as? Map<*, *> ?: emptyMap<String, Any>())
                     RobotLink.start(this)
                     // ask Android to (re)bind the listener in case it was stopped
-                    if (Build.VERSION.SDK_INT >= 24) {
-                        try {
-                            NotificationListenerService.requestRebind(ComponentName(this, EmoNotifListener::class.java))
-                        } catch (_: Exception) {}
-                    }
+                    if (!EmoNotifListener.connected) EmoNotifListener.rebind(this)
                     result.success(true)
                 }
                 "linkReady" -> result.success(RobotLink.ready)
                 "linkStatus" -> {
                     RobotLink.start(this)
-                    result.success(RobotLink.status)
+                    if (notifAccessOn() && !EmoNotifListener.connected && Prefs.enabled(this)) {
+                        EmoNotifListener.rebind(this)
+                        result.success("Android paused notification reading - restarting it")
+                    } else result.success(RobotLink.status)
                 }
                 // test the background path itself (the same way real notifications go)
                 "testNative" -> {

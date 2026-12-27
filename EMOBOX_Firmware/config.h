@@ -4,7 +4,7 @@
 // ============================================================================
 #pragma once
 
-#define FW_VERSION "2.6.2"
+#define FW_VERSION "2.6.3"
 
 #if CONFIG_IDF_TARGET_ESP32S3
 // ---------------- Pins (EMOBOX main board rev A, ESP32-S3-WROOM-1-N16R8) ----

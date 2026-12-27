@@ -10,7 +10,7 @@ import 'clock_section.dart';
 import 'leg_check_page.dart';
 import 'robot_update_section.dart';
 
-const appVersion = '2.5.0';
+const appVersion = '2.5.1';
 
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});

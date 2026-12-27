@@ -275,14 +275,16 @@ void handleCommand(const char* msg) {
   JsonDocument d;
   if (deserializeJson(d, msg)) { Serial.printf("[cmd] bad json: %s\n", msg); return; }
   const char* c = d["c"] | "";
-  if (strncmp(c, "ota_", 4) != 0) Serial.printf("[cmd] %s\n", msg);
-  touch();
+  if (strncmp(c, "ota_", 4) != 0 && strcmp(c, "look") && strcmp(c, "ping")) Serial.printf("[cmd] %s\n", msg);
+  bool ping = !strcmp(c, "ping");           // app's link check: confirm, but don't count as activity
+  if (!ping) touch();
   bool saveCfg = false;
   // receipt so the app knows the command arrived
   if (!d["id"].isNull() && ble.connected()) {
     char ack[40]; snprintf(ack, sizeof(ack), "{\"t\":\"ack\",\"id\":%lu}", (unsigned long)d["id"].as<uint32_t>());
     ble.send(ack);
   }
+  if (ping) return;
   // ---- firmware update ----
   if (!strcmp(c, "ota_begin")) {
     uint32_t size = d["size"] | 0u, crc = d["crc"] | 0u;
@@ -637,6 +639,11 @@ void updateLed() {
 // ---------------- setup / loop ----------------------------------------------
 void setup() {
   Serial.begin(115200);
+#if ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+  // USB plugged into a computer with no Serial Monitor open: never wait for it
+  // (printing used to stall the program long enough to miss Bluetooth commands)
+  Serial.setTxTimeoutMs(0);
+#endif
 #ifndef LED_IS_RGB
   pinMode(PIN_LED, OUTPUT);
 #endif
@@ -726,6 +733,8 @@ void loop() {
     sendConfig(); sendClock(); sendState(); sendLegs();
   }
   if (ble.takeJustDisconnected()) Serial.printf("[BLE] phone disconnected (%u left)\n", ble.links());
+  if (uint16_t m = ble.takeMtu()) Serial.printf("[BLE] packet size %u\n", m);
+  if (uint32_t d = ble.takeDropped()) Serial.printf("[BLE] %lu commands dropped (queue full)\n", (unsigned long)d);
 
   if (holdUntil && (int32_t)(millis() - holdUntil) >= 0) {   // app went quiet mid-walk: stop safely
     holdUntil = 0; motion.stop(); Serial.println("[move] hold timed out - stopped");
