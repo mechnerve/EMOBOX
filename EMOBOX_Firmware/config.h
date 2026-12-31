@@ -7,38 +7,59 @@
 #define FW_VERSION "2.6.3"
 
 #if CONFIG_IDF_TARGET_ESP32S3
-// ---------------- Pins (EMOBOX main board rev A, ESP32-S3-WROOM-1-N16R8) ----
-// One PCB with battery charger, 5 V servo supply, balance sensor, speaker amp,
-// microphone, RGB LED and touch pads. Full map: hardware/pcb/README.md
-#define EMOBOX_BOARD  1
-#define PIN_TFT_SCK   40
-#define PIN_TFT_MOSI  41
-#define PIN_TFT_CS    42
-#define PIN_TFT_DC    39
-#define PIN_TFT_RST   38
-#define PIN_TFT_BL    2     // backlight, driven high at start
-#define PIN_HIP_L     10
-#define PIN_HIP_R     11
-#define PIN_ANKLE_L   12
-#define PIN_ANKLE_R   13
-#define PIN_LED       14    // WS2812B RGB status LED
+// ---------------- Pins (EMOBOX brain board rev D, ESP32-S3-WROOM-1-N16R8) ---
+// Two boards: brain (this chip, camera, sound, sensors) + power (battery, charger,
+// 5 V servo supply), joined by a 14-pin cable. Full map: hardware/pcb/README.md
+#define EMOBOX_BOARD  4
+#define PIN_TFT_SCK   47
+#define PIN_TFT_MOSI  48
+#define PIN_TFT_CS    44
+#define PIN_TFT_DC    45
+#define PIN_TFT_RST   GFX_NOT_DEFINED   // screen reset comes from the PCA9685 (channel PCA_LCD_RST)
+#define PIN_TFT_BL    43    // backlight (PWM capable)
+#define PIN_LED       46    // WS2812B RGB status LED
 #define LED_IS_RGB    1
 #define LED_ACTIVE_LOW 0
-// on the board, not used by this firmware yet:
-#define PIN_BAT_ADC   3     // battery voltage / 2
-#define PIN_IMU_INT   1     // LSM6DS3TR-C INT1
 #define PIN_SDA       8
 #define PIN_SCL       9
-#define PIN_I2S_BCLK  44    // rev C board: IO44 (RXD0 pin), moved from IO15 for a clean 2-layer route
-#define PIN_I2S_LRCLK 16
-#define PIN_I2S_DOUT  17    // to MAX98357A speaker amp
-#define PIN_I2S_DIN   18    // from ICS-43434 microphone
-#define PIN_AMP_SD    48    // amp on (high) / off (low)
-#define PIN_CHRG      47    // low while charging
+// servos and a few outputs live on the PCA9685 (I2C 0x40), channels:
+#define SERVO_PCA9685 1
+#define PIN_HIP_L     0     // PCA channel numbers (not GPIOs) on this board
+#define PIN_HIP_R     1
+#define PIN_ANKLE_L   2
+#define PIN_ANKLE_R   3
+#define PCA_LCD_RST   4
+#define PCA_AMP_SD    5     // amp on (high) / off (low)
+#define PCA_CAM_PWDN  6     // camera power-down (high = off)
+#define PCA_CAM_RST   7     // camera reset (low = reset)
+#define PCA_SPARE     8     // spare PWM output on the SPARE header
+// on the board, not used by this firmware yet:
+#define PIN_BAT_ADC   3     // battery voltage / 2
+#define PIN_CHRG      2     // low while charging
+#define PIN_IMU_INT   1     // LSM6DS3TR-C INT1
+#define PIN_I2S_BCLK  39
+#define PIN_I2S_LRCLK 40
+#define PIN_I2S_DOUT  41    // to MAX98357A speaker amp
+#define PIN_I2S_DIN   42    // from ICS-43434 microphone
 #define PIN_TOUCH1    4
 #define PIN_TOUCH2    5
 #define PIN_TOUCH3    6
 #define PIN_TOUCH4    7
+// OV2640 camera (24 MHz clock from an oscillator on the board, so no XCLK pin)
+#define CAM_PIN_XCLK  -1
+#define CAM_PIN_SIOD  8
+#define CAM_PIN_SIOC  9
+#define CAM_PIN_D0    10
+#define CAM_PIN_D1    11
+#define CAM_PIN_D2    12
+#define CAM_PIN_D3    13
+#define CAM_PIN_D4    14
+#define CAM_PIN_D5    15
+#define CAM_PIN_D6    16
+#define CAM_PIN_D7    17
+#define CAM_PIN_VSYNC 18
+#define CAM_PIN_HREF  21
+#define CAM_PIN_PCLK  38
 #else
 // ---------------- Pins (ESP32-C3 Super Mini) --------------------------------
 // Display: 1.28" round GC9A01, 7 pins: VCC GND SCL SDA DC CS RST

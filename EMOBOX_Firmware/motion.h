@@ -11,8 +11,14 @@
 // ============================================================================
 #pragma once
 #include <Arduino.h>
-#include <ESP32Servo.h>
 #include "config.h"
+#ifdef SERVO_PCA9685
+#include "pca9685.h"
+using ServoT = PcaServo;
+#else
+#include <ESP32Servo.h>
+using ServoT = Servo;
+#endif
 
 enum Gait : uint8_t { G_NONE, G_WALK_F, G_WALK_B, G_TURN_L, G_TURN_R, G_SWING, G_TIPTOE, G_SHAKE,
                      G_SWAY, G_TWIST, G_ROCK,     // balanced dance moves
@@ -24,8 +30,10 @@ class Motion {
  public:
   void begin(const int8_t* trims) {
     setTrims(trims);
+#ifndef SERVO_PCA9685
     ESP32PWM::allocateTimer(0);
     ESP32PWM::allocateTimer(1);
+#endif
     for (int i = 0; i < 4; i++) { s_[i].setPeriodHertz(50); pos_[i] = 0; tgt_[i] = 0; }
     // Power the servos ONE AT A TIME: four starting together can pull the
     // supply down and reset the board.
@@ -294,7 +302,7 @@ class Motion {
     attached_ = false;
   }
 
-  Servo    s_[4];
+  ServoT   s_[4];
   float    trim_[4] = {0, 0, 0, 0}, trimT_[4] = {0, 0, 0, 0};   // current / wanted trim
   float    A_[4] = {0}, O_[4] = {0}, P_[4] = {0};
   float    pos_[4] = {0}, tgt_[4] = {0};          // degrees from straight

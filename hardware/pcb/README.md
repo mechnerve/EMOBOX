@@ -1,5 +1,7 @@
 # EMOBOX main board, rev C (2 layers)
 
+> **Newer:** rev D adds a camera and splits the board into a brain board and a power board: see [`hardware/pcb_revD`](../pcb_revD/README.md).
+
 One 70 × 52 mm, 2-layer board that replaces the ESP32-C3 Super Mini, the charger
 module, the MT3608 boost module and the loose wiring. Everything is defined in
 `emobox_board.py` (parts, LCSC numbers, connections, positions); `build.py` makes the
