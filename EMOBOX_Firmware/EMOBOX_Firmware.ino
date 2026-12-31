@@ -651,14 +651,12 @@ void setup() {
   pinMode(PIN_TFT_BL, OUTPUT); digitalWrite(PIN_TFT_BL, HIGH);   // display backlight on
 #endif
 #ifdef SERVO_PCA9685
-  // rev D brain board: the PCA9685 also holds the screen reset, amp and camera lines
+  // brain board: the PCA9685 also holds the amp and camera lines
   Wire.begin(PIN_SDA, PIN_SCL, 400000);
   if (pca().begin(0x40, 50.0f)) {
     pca().digital(PCA_AMP_SD, false);              // speaker amp off until sound is used
     pca().digital(PCA_CAM_PWDN, true);             // camera powered down until used
     pca().digital(PCA_CAM_RST, true);
-    pca().digital(PCA_LCD_RST, false); delay(20);  // screen reset pulse
-    pca().digital(PCA_LCD_RST, true);  delay(120);
   } else {
     Serial.println("!! PCA9685 servo chip not found on I2C (0x40)");
   }

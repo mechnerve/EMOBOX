@@ -7,16 +7,37 @@
 #define FW_VERSION "2.6.3"
 
 #if CONFIG_IDF_TARGET_ESP32S3
-// ---------------- Pins (EMOBOX brain board rev D, ESP32-S3-WROOM-1-N16R8) ---
+// ---------------- Pins (EMOBOX brain board rev E, ESP32-S3-WROOM-1-N16R8) ---
 // Two boards: brain (this chip, camera, sound, sensors) + power (battery, charger,
-// 5 V servo supply), joined by a 14-pin cable. Full map: hardware/pcb/README.md
+// 5 V servo supply), joined by a 14-pin cable. Full map: hardware/pcb_revE/README.md
 #define EMOBOX_BOARD  4
-#define PIN_TFT_SCK   47
-#define PIN_TFT_MOSI  48
-#define PIN_TFT_CS    44
-#define PIN_TFT_DC    45
-#define PIN_TFT_RST   GFX_NOT_DEFINED   // screen reset comes from the PCA9685 (channel PCA_LCD_RST)
-#define PIN_TFT_BL    43    // backlight (PWM capable)
+// The round display plugs straight into socket J3 under the brain board. Socket pins 3-8 each go
+// to a GPIO, so the signal order is set here; pins 1/2 (power) are set by resistors R40-R43.
+// Match the labels printed on your display, read from the pin that sits highest in the head:
+//   DISPLAY_PINOUT 1: GND VCC SCL SDA RES DC CS BLK   (board as ordered: R40 + R41 fitted)
+//   DISPLAY_PINOUT 2: VCC GND SCL SDA RES DC CS BLK   (move the 0-ohm parts to R42 + R43)
+//   DISPLAY_PINOUT 3: VCC GND SCL SDA DC CS RST BLK   (move the 0-ohm parts to R42 + R43)
+#ifndef DISPLAY_PINOUT
+#define DISPLAY_PINOUT 1
+#endif
+#define SOCK_P3 47
+#define SOCK_P4 48
+#define SOCK_P5 1
+#define SOCK_P6 44
+#define SOCK_P7 42
+#define SOCK_P8 43
+#define PIN_TFT_SCK   SOCK_P3
+#define PIN_TFT_MOSI  SOCK_P4
+#if DISPLAY_PINOUT == 3
+#define PIN_TFT_DC    SOCK_P5
+#define PIN_TFT_CS    SOCK_P6
+#define PIN_TFT_RST   SOCK_P7
+#else
+#define PIN_TFT_RST   SOCK_P5
+#define PIN_TFT_DC    SOCK_P6
+#define PIN_TFT_CS    SOCK_P7
+#endif
+#define PIN_TFT_BL    SOCK_P8   // backlight (PWM capable)
 #define PIN_LED       46    // WS2812B RGB status LED
 #define LED_IS_RGB    1
 #define LED_ACTIVE_LOW 0
@@ -28,7 +49,7 @@
 #define PIN_HIP_R     1
 #define PIN_ANKLE_L   2
 #define PIN_ANKLE_R   3
-#define PCA_LCD_RST   4
+#define PCA_SPARE2    4     // free
 #define PCA_AMP_SD    5     // amp on (high) / off (low)
 #define PCA_CAM_PWDN  6     // camera power-down (high = off)
 #define PCA_CAM_RST   7     // camera reset (low = reset)
@@ -36,11 +57,11 @@
 // on the board, not used by this firmware yet:
 #define PIN_BAT_ADC   3     // battery voltage / 2
 #define PIN_CHRG      2     // low while charging
-#define PIN_IMU_INT   1     // LSM6DS3TR-C INT1
+// balance sensor (LSM6DS3TR-C, I2C 0x6A) is read over I2C; its alert pin is not wired on rev E
 #define PIN_I2S_BCLK  39
 #define PIN_I2S_LRCLK 40
 #define PIN_I2S_DOUT  41    // to MAX98357A speaker amp
-#define PIN_I2S_DIN   42    // from ICS-43434 microphone
+#define PIN_I2S_DIN   45    // from ICS-43434 microphone (its 100k pull-down keeps the IO45 strap low)
 #define PIN_TOUCH1    4
 #define PIN_TOUCH2    5
 #define PIN_TOUCH3    6

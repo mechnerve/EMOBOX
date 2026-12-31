@@ -1,0 +1,77 @@
+Board,Part,Refs,Footprint,LCSC,JLC class,Per board,For 5 boards,Have in stock at least,Note
+Power,10uF,"C4,C5",C_0805_2012Metric,C15850,Basic,2,10,15,
+Power,100nF,"C6,C8,C9,C19",C_0603_1608Metric,C14663,Basic,4,20,25,
+Power,22uF,"C7,C12,C13",C_1206_3216Metric,C12891,Basic,3,15,20,
+Power,2.2uF,C10,C_0603_1608Metric,C23630,Basic,1,5,10,
+Power,10nF,C11,C_0603_1608Metric,C57112,Basic,1,5,10,
+Power,22uF,C14,C_0805_2012Metric,C45783,Basic,1,5,10,
+Power,220uF 10V,"C15,C33",CP_Elec_6.3x5.4,C275499,Extended,2,10,12,low 6.3 x 5.4 mm can (fits under the 18650); alternate DMBJ RVT1A221M0605 C970694
+Power,SS34,D2,D_SMA,C8678,Basic,1,5,10,
+Power,RED charging,D3,LED_0603_1608Metric,C2286,Basic,1,5,10,
+Power,GREEN full,D4,LED_0603_1608Metric,C12624,Basic,1,5,10,
+Power,USB-C,J1,USB_C_Receptacle_HRO_TYPE-C-31-M-12,C165948,Extended,1,5,7,
+Power,BATTERY 18650,J2,JST_PH_B2B-PH-SM4-TB_1x02-1MP_P2.00mm_Vertical,C160352,Extended,1,5,7,top-entry PH 2 (B2B-PH-SM4-TB)
+Power,TO BRAIN (top entry),J21,JST_SH_BM14B-SRSS-TB_1x14-1MP_P1.00mm_Vertical,C20089177,Extended,1,5,7,top-entry SH 14 (BM14B-SRSS-TBT); check the footprint preview at upload
+Power,1uH 9.8A,L1,L_Taiyo-Yuden_NR-80xx,C341071,Extended,1,5,7,low stock seen; alternate Taiyo Yuden NRS8030T1R0NJGJ C223019 (same NR-80 pads)
+Power,SI7615ADN (power path),Q1,Vishay_PowerPAK_1212-8_Single,C553966,Extended,1,5,7,
+Power,SI7615ADN (power switch),Q2,Vishay_PowerPAK_1212-8_Single,C553966,Extended,1,5,7,
+Power,AO8814,"Q3,Q4",TSSOP-8_4.4x3mm_P0.65mm,C357843,Extended,2,10,12,
+Power,5.1k,"R3,R4",R_0603_1608Metric,C23186,Basic,2,10,15,
+Power,100k,"R5,R12,R18,R19",R_0603_1608Metric,C25803,Basic,4,20,25,
+Power,1.2k,R6,R_0603_1608Metric,C22765,Basic,1,5,10,
+Power,1k,"R7,R8,R11",R_0603_1608Metric,C21190,Basic,3,15,20,
+Power,10k,"R9,R17,R25",R_0603_1608Metric,C25804,Basic,3,15,20,
+Power,100,R10,R_0603_1608Metric,C22775,Basic,1,5,10,
+Power,300k,R13,R_0603_1608Metric,C23024,Basic,1,5,10,
+Power,200k,R14,R_0603_1608Metric,C25811,Basic,1,5,10,
+Power,180k,R15,R_0603_1608Metric,C22827,Basic,1,5,10,
+Power,56k,R16,R_0603_1608Metric,C23206,Basic,1,5,10,
+Power,POWER,SW3,SW_SPDT_PCM12,C221841,Extended,1,5,7,
+Power,TPS61089,U2,Texas_VQFN-RNR0011A-11,C165129,Extended,1,5,7,
+Power,TP4056,U4,HSOP-8-1EP_3.9x4.9mm_P1.27mm_EP2.3x2.3mm_ThermalVias,C16581,Extended,1,5,7,
+Power,DW01A,U5,SOT-23-6,C351410,Extended,1,5,7,
+Power,USBLC6-2SC6,U7,SOT-23-6,C7519,Extended,1,5,7,
+Brain,10uF,"C1,C16,C23",C_0805_2012Metric,C15850,Basic,3,15,20,
+Brain,100nF,"C2,C20,C21,C22,C24,C25,C28,C29,C30,C32",C_0603_1608Metric,C14663,Basic,10,50,55,
+Brain,1uF,"C3,C26,C27",C_0603_1608Metric,C1592,Basic,3,15,20,
+Brain,22uF,"C17,C18",C_1206_3216Metric,C12891,Basic,2,10,15,
+Brain,WS2812B-2020,D1,LED_WS2812B-2020_PLCC4_2.0x2.0mm,C965555,Extended,1,5,7,stock reports disagree: confirm
+Brain,TOUCH 1-4,J4,JST_SH_SM05B-SRSS-TB_1x05-1MP_P1.00mm_Horizontal,C136657,Extended,1,5,7,"touch plug, opens downward"
+Brain,SPEAKER,J5,JST_PH_S2B-PH-SM4-TB_1x02-1MP_P2.00mm_Horizontal,C295747,Extended,1,5,7,stock reports disagree: confirm
+Brain,QWIIC I2C,J10,JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal,C160404,Extended,1,5,7,
+Brain,SPARE 3V3 GND PWM,J12,JST_SH_SM03B-SRSS-TB_1x03-1MP_P1.00mm_Horizontal,C160403,Extended,1,5,7,"spare plug, opens downward"
+Brain,CAMERA OV2640,J13,Jushuo_AFC07-S24FCA-00_1x24-1MP_P0.50_Horizontal,C262567,Extended,1,5,7,32k in stock (Dec 2026)
+Brain,TO POWER,J20,JST_SH_SM14B-SRSS-TB_1x14-1MP_P1.00mm_Horizontal,C20089339,Extended,1,5,7,"confirm stock (JST SH 14-pin, both boards)"
+Brain,1.5uH 5.2A,L2,L_Taiyo-Yuden_NR-40xx,C98360,Extended,1,5,7,LCSC page missing; alternate FNR4020S1R5MT C167824 (1.5 uH 4x4)
+Brain,10k,"R1,R2",R_0603_1608Metric,C25804,Basic,2,10,15,
+Brain,4.7k,"R20,R21",R_0603_1608Metric,C23162,Basic,2,10,15,
+Brain,100k,"R22,R23",R_0603_1608Metric,C25803,Basic,2,10,15,
+Brain,100,"R24,R30,R31,R32,R33",R_0603_1608Metric,C22775,Basic,5,25,30,
+Brain,0,"R40,R41",R_0603_1608Metric,C21189,Basic,2,10,15,
+Brain,RESET,SW1,SW_Push_1P1T_XKB_TS-1187A,C318884,Extended,1,5,7,
+Brain,BOOT,SW2,SW_Push_1P1T_XKB_TS-1187A,C318884,Extended,1,5,7,
+Brain,ESP32-S3-WROOM-1-N16R8,U1,ESP32-S3-WROOM-1,C2913202,Extended,1,5,7,"stock swings: confirm; alternate ESP32-S3-WROOM-1-N8R8 C2913201 (same pins, 8 MB flash)"
+Brain,TPS63001,U3,Texas_DRC0010J_ThermalVias,C28060,Extended,1,5,7,
+Brain,MAX98357A,U8,TQFN-16-1EP_3x3mm_P0.5mm_EP1.23x1.23mm,C910544,Extended,1,5,7,
+Brain,LSM6DS3TR-C,U9,LGA-14_3x2.5mm_P0.5mm_LayoutBorder3x4y,C967633,Extended,1,5,7,
+Brain,ICS-43434,U10,InvenSense_ICS-43434-6_3.5x2.65mm,C5656610,Extended,1,5,7,
+Brain,XC6206P282MR (2.8 V),U11,SOT-23-3,C347374,Extended,1,5,7,
+Brain,XC6206P122MR (1.2 V),U12,SOT-23-3,C424699,Extended,1,5,7,2.9k in stock (Dec 2026)
+Brain,PCA9685PW,U13,TSSOP-28_4.4x9.7mm_P0.65mm,C2678753,Extended,1,5,7,1.4k seen at LCSC; confirm
+Brain,24MHz 3.3V oscillator,Y1,Oscillator_SMD_Abracon_ASE-4Pin_3.2x2.5mm,C295524,Extended,1,5,7,"only 27 seen in an old snapshot; alternate any 24 MHz 3.3 V 3225 CMOS oscillator with pin 1 = enable, e.g. YXC OT322524MJBA4SL C717686"
+
+BUY YOURSELF (not placed by JLCPCB),,,,,,Per robot,For 5 robots,Order,Note
+"GC9A01 1.28"""" round display module, 8-pin 2.54 mm header fitted",,J3,,,,1,5,6,plugs straight into J3; check its pin labels (see README: DISPLAY_PINOUT)
+"OV2640 camera module, 24-pin 0.5 mm ribbon (ESP32-CAM type), 75 mm ribbon",,J13,,,,1,5,6,mounted upside down above the screen; fold the spare ribbon above the brain board
+"2.54 mm female header 1x8, 8.5 mm tall (through-hole)",,J3,,,,1,5,6,"solder under the brain board, or ask JLCPCB for THT assembly"
+2.54 mm male header 1x3 (straight),,J6-J9,,,,4,20,21,servo plugs; or JLCPCB THT assembly
+"JST SH 1.0 mm 14-pin cable, both ends, pin 1 to pin 1 (A-A), 100 mm",,J20-J21,,,,1,5,6,needs about 50 mm; fold the rest under the brain board
+"JST SH 1.0 mm 5-pin cable, one end (pigtail)",,J4,,,,1,5,6,to the 4 touch pads (copper tape)
+JST PH 2.0 2-pin female plug with leads (pigtail),,J2,,,,1,5,6,battery: solder the two leads to the contact plates once
+"Speaker 15 mm round, 8 ohm 0.5-1 W, with JST PH 2.0 plug",,J5,,,,1,5,6,clicks into the ring in the head floor
+"18650 cell, flat or button top, unprotected (the board protects it)",,J2,,,,1,5,6,
+"18650 contact plates (spring + flat, 12 x 12 mm)",,,,,,1,5,6,pair per robot
+MG90S servo,,J6-J9,,,,4,20,21,
+M2 x 6 self-tapping screw,,,,,,13,65,70,"brain board 3, camera clip 2, head base 4, back cover 4"
+M2 x 6 machine screw + M2 nut,,,,,,3,15,16,power board to the tray
+JST SH 3-pin / Qwiic 4-pin cables (optional),,J12 / J10,,,,0,0,0,spare output / extra sensors

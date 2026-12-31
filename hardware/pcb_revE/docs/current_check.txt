@@ -1,0 +1,40 @@
+== power_board
+   VBAT    5.5 A  widest 1.20 mm  narrowest 1.00 mm (3.2 A)  long narrow runs: 9  short necks: 13  pour 147 mm2
+        1.00 mm x 2.8 mm carries 3.2 A
+        1.00 mm x 5.2 mm carries 3.2 A
+        1.00 mm x 4.7 mm carries 3.2 A
+        1.20 mm x 2.1 mm carries 3.7 A
+   BATN    5.5 A  widest 1.20 mm  narrowest 0.40 mm (1.7 A)  long narrow runs: 5  short necks: 18  pour 89 mm2
+        1.00 mm x 2.0 mm carries 3.2 A
+        1.00 mm x 3.7 mm carries 3.2 A
+        1.00 mm x 4.6 mm carries 3.2 A
+        1.00 mm x 9.7 mm carries 3.2 A
+   DW_DQ   5.5 A  widest 1.20 mm  narrowest 0.40 mm (1.7 A)  long narrow runs: 3  short necks: 8  pour 25 mm2
+        0.40 mm x 2.4 mm carries 1.7 A
+        0.40 mm x 3.1 mm carries 1.7 A
+        0.40 mm x 3.8 mm carries 1.7 A
+   VSYS    5.5 A  widest 1.20 mm  narrowest 0.40 mm (1.7 A)  long narrow runs: 4  short necks: 10  pour 42 mm2
+        0.40 mm x 4.6 mm carries 1.7 A
+        0.40 mm x 2.9 mm carries 1.7 A
+        0.40 mm x 2.4 mm carries 1.7 A
+        0.40 mm x 2.9 mm carries 1.7 A
+   VSW     5.2 A  widest 1.20 mm  narrowest 0.20 mm (1.0 A)  long narrow runs: 7  short necks: 15  pour 169 mm2
+        0.40 mm x 2.7 mm carries 1.7 A
+        1.20 mm x 7.6 mm carries 3.7 A
+        0.40 mm x 4.8 mm carries 1.7 A
+        0.40 mm x 9.4 mm carries 1.7 A
+   +5V     4.0 A  widest 1.20 mm  narrowest 0.40 mm (1.7 A)  long narrow runs: 13  short necks: 22  pour 285 mm2
+        1.20 mm x 4.0 mm carries 3.7 A
+        1.20 mm x 2.4 mm carries 3.7 A
+        1.20 mm x 3.7 mm carries 3.7 A
+        0.80 mm x 4.6 mm carries 2.8 A
+   SW5     5.2 A  widest 1.20 mm  narrowest 0.40 mm (1.7 A)  long narrow runs: 2  short necks: 12  pour 74 mm2
+        1.20 mm x 4.1 mm carries 3.7 A
+        0.80 mm x 5.8 mm carries 2.8 A
+   VBUS    1.2 A  widest 1.20 mm  narrowest 0.40 mm (1.7 A)  long narrow runs: 0  short necks: 0
+== brain_board
+   VSW     0.8 A  widest 0.80 mm  narrowest 0.25 mm (1.2 A)  long narrow runs: 0  short necks: 0
+   +3V3    0.6 A  widest 0.80 mm  narrowest 0.30 mm (1.4 A)  long narrow runs: 0  short necks: 0
+   +5V     1.2 A  widest 0.80 mm  narrowest 0.25 mm (1.2 A)  long narrow runs: 0  short necks: 2
+   SW3A    1.2 A  widest 0.80 mm  narrowest 0.24 mm (1.2 A)  long narrow runs: 0  short necks: 2
+   SW3B    1.2 A  widest 0.60 mm  narrowest 0.24 mm (1.2 A)  long narrow runs: 0  short necks: 2

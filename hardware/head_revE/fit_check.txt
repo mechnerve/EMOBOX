@@ -1,0 +1,25 @@
+OVERLAP head_base parts:speaker 0.18
+OVERLAP head_shell parts:display_glass 0.26
+OVERLAP back_cover parts:usb_plug 4.77
+OVERLAP camera_clip parts:camera 12.04
+OVERLAP brain:J5 cable:J21-J20 cable (flat) 6.76 
+OVERLAP brain:C17 cable:J21-J20 cable (flat) 1.77 
+OVERLAP power:J6 power_plugs:J6 servo plug 112.35 
+OVERLAP power:J1 parts:usb_plug 4.17 
+OVERLAP power:J9 power_plugs:J9 servo plug 112.35 
+OVERLAP power:J7 power_plugs:J7 servo plug 112.35 
+OVERLAP power:J8 power_plugs:J8 servo plug 112.35 
+esp can back -> power front edge y-gap 0.42
+brain board top -> power front edge y-gap 3.5
+C15 top z 87.0 min cell gap 1.15
+C33 top z 87.0 min cell gap 999999913.0
+L1 top z 85.58 min cell gap 3.35
+J2 top z 89.6 min cell gap 999999910.4
+J2 plug top 98.6 cell gap 999999901.42
+J6 plug y -6.8 0.7 -> ESP can gap 1.27
+J7 plug y -6.8 0.7 -> ESP can gap 1.27
+J8 plug y -6.8 0.7 -> ESP can gap 1.27
+J9 plug y -6.8 0.7 -> ESP can gap 1.27
+ribbon run length mm ~ 35.6
+board cable length mm ~ 56.4
+checked items 132 printed 5

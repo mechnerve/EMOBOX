@@ -1,5 +1,7 @@
 # EMOBOX boards, rev D: camera + two smaller boards
 
+> **Newer:** rev E keeps this design but makes every plug fit the printed head: see [`hardware/pcb_revE`](../pcb_revE/README.md).
+
 Rev D splits the single 70 x 52 mm rev C board into **two boards joined by one 14-wire cable**
 and adds an **OV2640 camera**. Every rev C feature is kept: touch pads, balance sensor (with its
 alert pin), screen backlight dimming, charging status, battery level, mic, speaker, RGB light,

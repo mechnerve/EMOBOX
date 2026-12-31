@@ -1,0 +1,41 @@
+== single-pin nets (should only be cable signals that continue on the other board)
+== cable: every cable net is used on both boards
+  pin  1 +5V          power: J6.2,J7.2,J8.2,J9.2            brain: U8.7,U8.8,C23.1,C24.1
+  pin  2 +5V          power: J6.2,J7.2,J8.2,J9.2            brain: U8.7,U8.8,C23.1,C24.1
+  pin  3 GND          power: J6.1,J7.1,J8.1,J9.1            brain: U1.1,U1.40,U1.41,C1.2
+  pin  4 VSW          power: Q2.5,U2.7,U2.9,L1.1            brain: U3.5,U3.6,U3.7,U3.8
+  pin  5 GND          power: J6.1,J7.1,J8.1,J9.1            brain: U1.1,U1.40,U1.41,C1.2
+  pin  6 USB_DP       power: J1.A6,J1.B6,U7.3,U7.4          brain: U1.14
+  pin  7 USB_DN       power: J1.A7,J1.B7,U7.1,U7.6          brain: U1.13
+  pin  8 GND          power: J6.1,J7.1,J8.1,J9.1            brain: U1.1,U1.40,U1.41,C1.2
+  pin  9 CHRG_SENSE   power: R9.2                           brain: U1.38
+  pin 10 BAT_ADC      power: R18.2,R19.1,C19.1              brain: U1.15,C32.1
+  pin 11 SERVO_HIP_L  power: J6.3                           brain: R30.2
+  pin 12 SERVO_HIP_R  power: J7.3                           brain: R31.2
+  pin 13 SERVO_ANK_L  power: J8.3                           brain: R32.2
+  pin 14 SERVO_ANK_R  power: J9.3                           brain: R33.2
+== ESP32-S3 GPIO use
+  used 33 GPIOs; free: none (35-37 = octal PSRAM, not usable)
+  strap IO0: BOOT -> BOOT button only
+  strap IO3: BAT_ADC -> battery ADC (JTAG strap, ignored by default eFuses)
+  strap IO45: I2S_DIN -> microphone data: the mic is silent at reset and R22 (100k) holds it low (VDD_SPI strap must be low)
+  strap IO46: LED_DIN -> LED data input (boot-mode strap: must be low/floating)
+== I2C bus: OV2640 SCCB 0x30, PCA9685 0x40 (+ all-call 0x70), LSM6DS3TR-C 0x6A: no clash
+== PCA9685 outputs
+   LED0-LED3 Servos: hip L, hip R, ankle L, ankle R (50 Hz, 12-bit)
+   LED4 Spare (free)
+   LED5 Speaker amp on/off
+   LED6 Camera power-down
+   LED7 Camera reset
+   LED8 Spare PWM output (spare header)
+== 3.3 V budget (TPS63001: 1.2 A buck / ~0.8 A when the cell is below 3.3 V)
+   ESP32-S3 Wi-Fi/BLE peak       355 mA
+   OV2640 (all rails)            120 mA
+   24 MHz oscillator              15 mA
+   GC9A01 + backlight             40 mA
+   PCA9685                        10 mA
+   mic + IMU                       2 mA
+   total                         542 mA  (margin 258 mA at the worst case)
+   cable VSW pin at 3.0 V cell: 677 mA (JST SH rating 1000 mA)
+== camera LDO heat: 1.2 V at 60 mA drops 2.1 V -> 126 mW; 2.8 V at 40 mA -> 20 mW (SOT-23 fine)
+RESULT: PASS
